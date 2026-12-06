@@ -72,6 +72,7 @@ function handoffInput() {
       client: {
         app: { log: async () => ({ data: true }) },
         session: {
+          messages: async () => ({ data: [] }),
           get: async ({ path }: { path: { id: string } }) => {
             const record = sessions.get(path.id)
             return record ? { data: { ...record } } : { data: null }
@@ -787,6 +788,7 @@ test("runtime registration uses every effective participant and omits absent var
   assert.equal(Object.hasOwn(config.agent.one, "variant"), false)
   assert.deepEqual(config.permission, {
     bash: "allow",
+    start_manual_debate: { '*':'deny', one:'allow',two:'allow',three:'allow',four:'allow',five:'allow',six:'allow' },
     format_debate_response: "deny",
     [PERSIST_DEBATE_TRANSCRIPT_TOOL]: "deny",
     task: {
@@ -806,6 +808,7 @@ test("runtime registration uses every effective participant and omits absent var
   })
   assert.deepEqual(config.agent.build.permission, {
     edit: "allow",
+    start_manual_debate: { '*':'deny', one:'allow',two:'allow',three:'allow',four:'allow',five:'allow',six:'allow' },
     format_debate_response: "deny",
     [PERSIST_DEBATE_TRANSCRIPT_TOOL]: "deny",
     task: {
@@ -826,6 +829,7 @@ test("runtime registration uses every effective participant and omits absent var
   assert.equal(config.agent.plan.permission.auto_debate, "allow")
   assert.deepEqual(config.agent.reviewer.permission, {
     "*": "allow",
+    start_manual_debate: { '*':'deny', one:'allow',two:'allow',three:'allow',four:'allow',five:'allow',six:'allow' },
     format_debate_response: "deny",
     [PERSIST_DEBATE_TRANSCRIPT_TOOL]: "deny",
     task: {
@@ -958,7 +962,7 @@ test("automatic-debate integration composes tools and lifecycle hooks while reta
 
   const output: { parts: Part[] } = { parts: [] }
   await hooks["command.execute.before"]!({ command: "debate", sessionID: "coordinator-session", arguments: "topic" }, output)
-  assert.match(output.parts[0]?.type === "text" ? output.parts[0].text : "", /Run a debate with this parsed request\./)
+  assert.match(output.parts[0]?.type === "text" ? output.parts[0].text : "", /^Manual debate command /)
 })
 
 test("server composes task dispatch lifecycle hooks", async () => {
@@ -1071,7 +1075,7 @@ test("starting /mini-debate hands off from an active manual session", async () =
   const hooks = await createHandoffHooks()
 
   await runCommand(hooks, "debate", "handoff", "topic")
-  await assert.rejects(probeManualTask(hooks, "handoff", "before"), /dispatch marker.*required/i)
+  await probeManualTask(hooks, "handoff", "before")
 
   const text = await runCommand(hooks, MINI_DEBATE_COMMAND, "handoff", "A topic")
   assert.match(text, /BEGIN MINI_DEBATE_INVOCATION/)
@@ -1089,7 +1093,7 @@ test("starting /debate hands off from an idle mini invocation", async () => {
 
   await runCommand(hooks, "debate", "handoff", "topic")
   await assert.rejects(probeMiniTask(hooks, "handoff", "after"), /no active mini-debate invocation/i)
-  await assert.rejects(probeManualTask(hooks, "handoff", "manual"), /dispatch marker.*required/i)
+  await probeManualTask(hooks, "handoff", "manual")
 })
 
 test("an active mini task rejects the manual start without erasing mini state", async () => {
@@ -1106,7 +1110,7 @@ test("an active mini task rejects the manual start without erasing mini state", 
   await probeManualTask(hooks, "handoff", "ordinary")
 })
 
-test("an active manual dispatch rejects the mini start without erasing manual state", async () => {
+test("an ordinary foreground task does not create a manual debate dispatch lock", async () => {
   const hooks = await createHandoffHooks()
   await runCommand(hooks, "debate", "handoff", "topic")
   await dispatchTask(hooks, "handoff", "manual-call", {
@@ -1116,11 +1120,9 @@ test("an active manual dispatch rejects the mini start without erasing manual st
   })
 
   const text = await runCommand(hooks, MINI_DEBATE_COMMAND, "handoff", "A topic")
-  assert.match(text, /Mini-debate command unavailable/)
-  assert.match(text, /active dispatch/i)
-
-  await assert.rejects(probeManualTask(hooks, "handoff", "ordinary"), /dispatch marker.*required/i)
-  await assert.rejects(probeMiniTask(hooks, "handoff", "alias"), /no active mini-debate invocation/)
+  assert.match(text, /BEGIN MINI_DEBATE_INVOCATION/)
+  await probeManualTask(hooks, "handoff", "ordinary")
+  await assert.rejects(probeMiniTask(hooks, "handoff", "alias"), /not canonical JSON/)
 })
 
 test("invalid command parses cannot release the other side's state", async () => {
@@ -1135,12 +1137,12 @@ test("invalid command parses cannot release the other side's state", async () =>
   await runCommand(manual, "debate", "handoff", "topic")
   const invalidMini = await runCommand(manual, MINI_DEBATE_COMMAND, "handoff", "--rounds 0 topic")
   assert.match(invalidMini, /Mini-debate command unavailable/)
-  await assert.rejects(probeManualTask(manual, "handoff", "ordinary"), /dispatch marker.*required/i)
+  await probeManualTask(manual, "handoff", "ordinary")
 })
 
 test("server composes debate command handling before dispatch validation", async () => {
   const hooks = await createServer(() => DYNAMIC_REGISTRY)({
-    client: { app: { log: async () => ({ data: true }) } },
+    client: { app: { log: async () => ({ data: true }) }, session: { messages: async () => ({data:[]}) } },
     directory: "/tmp/project",
     worktree: "/tmp/project",
   } as never)
@@ -1152,13 +1154,10 @@ test("server composes debate command handling before dispatch validation", async
     { command: "debate", sessionID: "coordinator-session", arguments: "topic" },
     output,
   )
-  assert.match(output.parts[0]?.type === "text" ? output.parts[0].text : "", /Run a debate with this parsed request\.|BEGIN TOPIC/)
-  await assert.rejects(
-    hooks["tool.execute.before"](
+  assert.match(output.parts[0]?.type === "text" ? output.parts[0].text : "", /^Manual debate command /)
+  await hooks["tool.execute.before"](
       { tool: "task", sessionID: "coordinator-session", callID: "ordinary-call" },
       { args: { description: "ordinary", prompt: "ordinary", subagent_type: "general" } },
-    ),
-    /dispatch marker.*required/i,
   )
 })
 

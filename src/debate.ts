@@ -1,9 +1,11 @@
 import type { Plugin } from "@opencode-ai/plugin"
+import { randomUUID } from "node:crypto"
 import type { Part, TextPart } from "@opencode-ai/sdk"
 import {
   DEBATE_PARTICIPANT_SETS,
   DEBATE_REGISTRY,
   type DebateContinuation,
+  type DebateParticipant,
   type DebateParticipantSets,
   type DebateRegistry,
   type DebateSet,
@@ -113,6 +115,64 @@ export function trimSurroundingQuotes(args: string): string {
   if ((first === '"' && last === '"') || (first === "'" && last === "'")) return trimmed.slice(1, -1)
 
   return trimmed
+}
+
+export type ManualCommandRequest = Readonly<{
+  topic: string; token: string; limit: number; set: string
+  mode: DebateContinuation; participants: readonly DebateParticipant[]
+}>
+
+/** Only command.execute.before creates a ticket. The subsequent chat.message
+ * hook exchanges it for a native parent message identity. A tool must obtain
+ * that parent from its native assistant message, never from tool arguments. */
+export function createManualAdmission(registry: DebateRegistry) {
+  const pending = new Map<string, Map<string, ManualCommandRequest>>()
+  const bound = new Map<string, Map<string, ManualCommandRequest>>()
+
+  function put(table: typeof pending, session: string, key: string, req: ManualCommandRequest) {
+    const entries = table.get(session) ?? new Map<string, ManualCommandRequest>()
+    entries.set(key, req)
+    table.set(session, entries)
+  }
+
+  function remove(table: typeof pending, session: string, key: string) {
+    const entries = table.get(session)
+    const req = entries?.get(key)
+    entries?.delete(key)
+    if (!entries?.size) table.delete(session)
+    return req
+  }
+
+  return {
+    prepare(session: string, args: string) {
+      const parsed = parseDebateArguments(args, registry)
+      if (!parsed.ok) return errorPrompt(parsed.error)
+      if (!parsed.topic) return validPrompt('', parsed.rounds, parsed.set)
+      const participants = registry.sets[parsed.set].map(name => {
+        const participant = registry.participants.find(p => p.agent === name)
+        if (!participant) throw new Error('Unknown configured manual debate participant')
+        return Object.freeze({...participant})
+      })
+      const token = randomUUID().replaceAll('-', '')
+      const marker = `Manual debate command ${randomUUID()}`
+      put(pending, session, marker, Object.freeze({token, topic: parsed.topic, limit: parsed.rounds,
+        set: parsed.set, mode: registry.continuationBySet?.[parsed.set] ?? 'ask', participants: Object.freeze(participants)}))
+      return marker
+    },
+    bind(session: string, userMessage: string, marker: string) {
+      if (!userMessage || bound.get(session)?.has(userMessage)) return false
+      const req = remove(pending, session, marker)
+      if (!req) return false
+      put(bound, session, userMessage, req)
+      return true
+    },
+    take(session: string, userMessage: string) {
+      const req = remove(bound, session, userMessage)
+      if (!req) throw new Error('No pending manual debate command for this native message')
+      return req
+    },
+    forget(session: string) { pending.delete(session); bound.delete(session) },
+  }
 }
 
 function randomDelimiter(): string {

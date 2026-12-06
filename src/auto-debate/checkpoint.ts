@@ -116,10 +116,10 @@ export function automaticParticipantMarker(owner: Owner, project: string, agent:
     directory: resolve(owner.directory), agent, nonce: randomUUID().replaceAll("-", "") }
 }
 
-export function assertAutomaticParticipantMarker(value: unknown, owner: Owner, project: string, nonce?: string) {
+export function assertAutomaticParticipantMarker(value: unknown, owner: Owner, project: string, nonce?: string, key = AUTOMATIC_PARTICIPANT_KEY) {
   if (!object(value) || typeof value.id !== "string" || !value.id || value.parentID !== owner.sessionID
     || value.projectID !== project || value.directory !== resolve(owner.directory)) fail("automatic participant ownership binding is invalid")
-  const marker = object(value.metadata) ? value.metadata[AUTOMATIC_PARTICIPANT_KEY] : undefined
+  const marker = object(value.metadata) ? value.metadata[key] : undefined
   if (!object(marker) || marker.kind !== "opencode-debate-participant" || marker.version !== 1
     || marker.owner !== owner.sessionID || marker.project !== project || marker.directory !== resolve(owner.directory)
     || typeof marker.agent !== "string" || !marker.agent.trim() || marker.agent !== value.agent

@@ -157,7 +157,7 @@ test("project-local plugin bridge satisfies the OpenCode v1.17.13 file-plugin lo
     "  plugins.push(plugin)",
     "}",
     "const input = {",
-    "  client: { session: { get: async () => ({ data: { id: 'bridge-session', agent: 'build', directory: '/work' } }) } },",
+    "  client: { session: { messages: async () => ({data:[]}), get: async () => ({ data: { id: 'bridge-session', agent: 'build', directory: '/work' } }) } },",
     "  directory: '/work',",
     "  worktree: '/work',",
     "}",
@@ -175,15 +175,11 @@ test("project-local plugin bridge satisfies the OpenCode v1.17.13 file-plugin lo
     "if (!String(output.parts[0]?.text).includes('BEGIN MINI_DEBATE_INVOCATION')) process.exit(7)",
     "const manualOutput = { parts: [{ type: 'text', text: '' }] }",
     "for (const candidate of hooks) await candidate['command.execute.before']?.({ command: 'debate', sessionID: 'bridge-session', arguments: 'topic' }, manualOutput)",
-    "if (!String(manualOutput.parts[0]?.text).includes('Resolved participants:')) process.exit(8)",
+    "if (!String(manualOutput.parts[0]?.text).startsWith('Manual debate command ')) process.exit(8)",
+    "if (!hooks.some(candidate => candidate.tool?.start_manual_debate && candidate['chat.message'])) process.exit(9)",
     "const guard = hooks.find((candidate) => candidate['tool.execute.before'])",
     "if (!guard) process.exit(1)",
-    "try {",
     "  await guard['tool.execute.before']({ tool: 'task', sessionID: 'bridge-session', callID: 'unmarked' }, { args: { prompt: 'ordinary task', subagent_type: 'general' } })",
-    "  process.exit(2)",
-    "} catch (error) {",
-    "  if (!String(error).match(/dispatch marker.*required/i)) process.exit(3)",
-    "}",
   ].join("\n")
   const xdg = mkdtempSync(join(tmpdir(), "opencode-debate-bridge-"))
   try {

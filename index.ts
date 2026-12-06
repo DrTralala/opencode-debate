@@ -1,10 +1,11 @@
 import type { Config, Hooks, Plugin, PluginModule } from "@opencode-ai/plugin"
 import { createAutomaticDebatePlugin } from "./src/auto-debate/plugin.ts"
-import { createDebatePlugin } from "./src/debate.ts"
+import { createManualPlugin } from "./src/manual-debate/plugin.ts"
+import { START_MANUAL } from "./src/manual-debate/command.ts"
+import { startRules } from "./src/manual-debate/permissions.ts"
 import {
   createMiniDebateController,
   mirrorParticipantTaskRestrictions,
-  type MiniDebateController,
   type MiniDebateHost,
 } from "./src/mini-debate/plugin.ts"
 import {
@@ -14,7 +15,6 @@ import {
   type DebateRegistry,
 } from "./src/participants.ts"
 import { ResponseFormatterPlugin } from "./src/response-formatter.ts"
-import { createTaskDispatchGuard } from "./src/task-dispatch-guard.ts"
 import { PERSIST_DEBATE_TRANSCRIPT_TOOL } from "./src/transcript-persistence.ts"
 
 const COORDINATOR_PROMPT_TEMPLATE = `You are the Debate agent for this project. Your job is to run \`/debate\` discussions inside the current OpenCode session by directly coordinating participant subagents with the \`task\` tool.
@@ -392,6 +392,7 @@ function captureConfigPermissions(config: Config): CapturedConfigPermissions {
 export function createIntegrationConfigHook(registry: DebateRegistry): NonNullable<Hooks["config"]> {
   return async (config) => {
     const captured = captureConfigPermissions(config)
+    const names = registry.participants.map(p => p.agent)
     config.permission = denyParticipantTasks(
       mirrorParticipantTaskRestrictions(
         captured.permission,
@@ -400,6 +401,7 @@ export function createIntegrationConfigHook(registry: DebateRegistry): NonNullab
       registry.participants,
     ) as typeof config.permission
     if (!config.agent) config.agent = {}
+    Object.assign(config.permission!, { [START_MANUAL]:startRules(names,captured.permission) })
     if (!config.command) config.command = {}
 
     for (const [agentName, agentConfig] of Object.entries(config.agent)) {
@@ -414,12 +416,12 @@ export function createIntegrationConfigHook(registry: DebateRegistry): NonNullab
         ) as PermissionConfiguration | undefined,
         registry.participants,
       ) as typeof agentConfig.permission
+      Object.assign(agentConfig.permission!, { [START_MANUAL]:startRules(names,captured.permission,userPermission) })
     }
 
     config.command.debate = {
       template: "$ARGUMENTS",
-      description: "Run a visible resumable-subagent debate",
-      agent: "debate",
+      description: "Start a background debate with a per-round HTML preview",
     }
 
     config.agent.debate = {
@@ -485,6 +487,8 @@ export function composePluginHooks(components: readonly Hooks[]): Hooks {
   const compacting = composeCallbacks("session compacting hooks failed", components.map((hook) => hook["experimental.session.compacting"]))
 
   if (command) output["command.execute.before"] = command
+  const chat = composeCallbacks("chat.message hooks failed", components.map(h => h['chat.message']))
+  if (chat) output['chat.message'] = chat
   if (toolBefore) output["tool.execute.before"] = toolBefore
   if (toolAfter) output["tool.execute.after"] = toolAfter
   if (event) output.event = event
@@ -495,7 +499,7 @@ export function composePluginHooks(components: readonly Hooks[]): Hooks {
   return output
 }
 
-export function createServer(loadRegistry: () => DebateRegistry = loadEffectiveRegistry): Plugin {
+export function createServer(loadRegistry: () => DebateRegistry = loadEffectiveRegistry, includeAutomatic = true): Plugin {
   return async (input, options) => {
     let registry: DebateRegistry
     try {
@@ -516,31 +520,24 @@ export function createServer(loadRegistry: () => DebateRegistry = loadEffectiveR
       throw error
     }
 
-    const debateHooks = await createDebatePlugin(registry)(input, options)
-    const automaticDebateHooks = await createAutomaticDebatePlugin(registry)(input, options)
+    const automaticDebateHooks = includeAutomatic ? await createAutomaticDebatePlugin(registry)(input, options) : {}
     const responseFormatterHooks = await ResponseFormatterPlugin(input, options)
-    let miniDebateController: MiniDebateController | undefined
-    const taskDispatchGuard = createTaskDispatchGuard({
-      beforeStart: (sessionID) => miniDebateController?.release(sessionID),
-    })
-    miniDebateController = createMiniDebateController(
+    const miniDebateController = createMiniDebateController(
       registry,
       {
         client: input.client as unknown as MiniDebateHost["client"],
         directory: input.directory,
       },
-      { beforeStart: (sessionID) => taskDispatchGuard.release(sessionID) },
     )
 
     const indexHooks: Hooks = {
       config: createIntegrationConfigHook(registry),
     }
     return composePluginHooks([
-      debateHooks,
+      createManualPlugin(input,registry,sid=>miniDebateController.release(sid)),
       indexHooks,
       automaticDebateHooks,
       responseFormatterHooks,
-      taskDispatchGuard.hooks,
       miniDebateController.hooks,
     ])
   }

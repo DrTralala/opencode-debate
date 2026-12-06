@@ -75,7 +75,7 @@ function transformInstalledPackage(packageDirectory) {
 function installedRuntimeSmoke() {
   return `
 import assert from "node:assert/strict"
-import { lstatSync, readFileSync, realpathSync } from "node:fs"
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import plugin from "opencode-debate"
 
@@ -99,6 +99,18 @@ const input = {
 }
 const hooks = await plugin.server(input)
 try {
+  const { createPreview } = await import('./node_modules/opencode-debate/src/manual-debate/preview.js')
+  const draft = join(project, 'private-job')
+  mkdirSync(draft, {mode:0o700})
+  const rendered = Promise.withResolvers()
+  const preview = await createPreview(draft, {topic:'Packed preview', participants:['one','two','three']},
+    error => error ? rendered.reject(new Error(error)) : rendered.resolve())
+  try {
+    preview.offer([{number:1, turns:[1,2,3].map(slot => ({slot, response:{turn:'**Packed worker turn**'}}))}])
+    await rendered.promise
+    assert.match(readFileSync(preview.path, 'utf8'), /<strong>Packed worker turn<\\/strong>/u)
+  } finally { await preview.close() }
+
   const formatter = hooks.tool?.format_debate_response
   const persistence = hooks.tool?.persist_debate_transcript
   assert.ok(formatter, "the installed plugin must register format_debate_response")
@@ -289,11 +301,9 @@ function main() {
     assert.equal(packageJson.main, "./index.ts")
     packageJson.main = "./index.js"
     writeFileSync(installedPackageJson, JSON.stringify(packageJson, null, 2) + "\n")
-    const runtime = spawnSync(process.execPath, [
-      "--input-type=module",
-      "--eval",
-      installedRuntimeSmoke(),
-    ], {
+    const entry = join(projectDirectory, "installed-runtime-smoke.mjs")
+    writeFileSync(entry, installedRuntimeSmoke())
+    const runtime = spawnSync(process.execPath, [entry], {
       cwd: projectDirectory,
       encoding: "utf8",
       env: {

@@ -239,6 +239,19 @@ export interface NativeRuntime extends Runtime, StoreMaintenance {
 }
 
 export function createRuntime(input: PluginInput, options?: { storage?: RuntimeStorageMode }): NativeRuntime {
+  return createAdapter(input, options, false)
+}
+
+/** Manual jobs retain only live child capabilities. They cannot write or
+ * recover automatic discussions or borrow their delivery authorisations. */
+export function createManualPanel(input: PluginInput) {
+  const {assertOwner, restrictions, createParticipant, prompt, abort, parentIdle} = createAdapter(input, undefined, true)
+  return {assertOwner, restrictions, createParticipant, prompt, abort, parentIdle}
+}
+
+function createAdapter(input: PluginInput, options: { storage?: RuntimeStorageMode } | undefined, manual: boolean): NativeRuntime {
+  const markerKey = manual ? 'opencode-debate-manual-participant' : AUTOMATIC_PARTICIPANT_KEY
+  const manualRestrictions = new Map<string, readonly Rule[]>()
   const saveLocks = new Map<string, Promise<void>>()
   const deletedOwners = new Set<string>()
   const refusals = new Map<string, RefusedInvocation[]>()
@@ -401,6 +414,13 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
       || session.agent !== member.runtimeAgent
       || !sameModel(session.model, member.participant)) {
       fail("Automatic-debate participant session does not match its stored identity")
+    }
+    if (manual) {
+      const state = participantState(member)
+      assertAutomaticParticipantMarker(session, state.owner, input.project.id, state.nonce, markerKey)
+      if (JSON.stringify(readRules(session.permission, 'manual participant')) !== JSON.stringify(state.permission)) {
+        fail('Manual participant permissions no longer match its admission')
+      }
     }
     return session
   }
@@ -646,9 +666,10 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
     restrictions: async (owner) => restrictRules((await readOwner(owner)).rules),
 
     createParticipant: async (owner, participant, restrictions) => {
-      await readOwner(owner)
+      const current = await readOwner(owner)
       if (!isParticipant(participant)) fail("Automatic-debate participant is invalid")
-      const inherited = inheritRestrictions(PARTICIPANT_BASELINE, readRules(restrictions, "inherited owner"))
+      const ownerRestrictions = restrictRules(current.rules)
+      const inherited = inheritRestrictions(PARTICIPANT_BASELINE, [...readRules(restrictions, "inherited owner"), ...(manual ? ownerRestrictions : [])])
       const permission = [
         ...inherited,
         ...IMMUTABLE_PARTICIPANT_DENIALS.map((rule) => ({ ...rule })),
@@ -659,7 +680,7 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
         query: { directory: owner.directory },
         body: {
           parentID: owner.sessionID,
-          title: `Automatic debate participant: ${participant.agent}`,
+          title: `${manual ? 'Manual' : 'Automatic'} debate participant: ${participant.agent}`,
           agent: participant.agent,
           model: {
             providerID: parsedModel.providerID,
@@ -667,14 +688,14 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
             ...(participant.variant === undefined ? {} : { variant: participant.variant }),
           },
           permission,
-          metadata: { [AUTOMATIC_PARTICIPANT_KEY]: marker },
+          metadata: { [markerKey]: marker },
         },
       }
       const session = nativeSession(
         responseData<unknown>(await input.client.session.create(request), "participant session creation"),
         "participant session creation",
       )
-      assertAutomaticParticipantMarker(session, owner, input.project.id, marker.nonce)
+      assertAutomaticParticipantMarker(session, owner, input.project.id, marker.nonce, markerKey)
       if (session.parentID !== owner.sessionID
         || session.projectID !== input.project.id
         || resolve(session.directory) !== resolve(owner.directory)
@@ -691,6 +712,7 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
       participants.set(session.id, { member: { ...member, participant: { ...participant } }, owner: { ...owner },
         nonce: marker.nonce, permission, managed: false, unjournalled: false,
         phase: "open", messageIDs: new Set(), uncertain: false })
+      if (manual) manualRestrictions.set(member.sessionID, ownerRestrictions)
       return member
     },
 
@@ -715,6 +737,9 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
       state.dispatch = dispatch // Synchronous registration before the first await.
       try {
         await readParticipant(member)
+        if (manual && JSON.stringify(restrictRules((await readOwner(state.owner)).rules)) !== JSON.stringify(manualRestrictions.get(member.sessionID))) {
+          fail('Manual debate owner restrictions changed after admission')
+        }
         if (state.phase === "restorable") {
           await participantEvidence(state)
           if (state.phase !== "restorable") fail("Automatic-debate restored participant was stopped")
@@ -824,6 +849,16 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
             textParts = textPartsFor(finalMessage)
             dispatch.assistantID = String(finalMessage.info.id)
             break
+          }
+          if (manual) {
+            const last = candidates.at(-1)
+            const err = last?.info.error
+            if (last && last.info.id === info.id && isRecord(last.info.time) && typeof last.info.time.completed === 'number'
+              && isRecord(err) && err.name === 'APIError' && isRecord(err.data) && err.data.isRetryable === true
+              && typeof err.data.statusCode === 'number' && (err.data.statusCode === 429 || err.data.statusCode >= 500)
+              && !last.parts.some(p => isRecord(p) && p.type === 'tool')) {
+              throw new RetryableParticipantFailure('Participant provider reported a completed retryable failure')
+            }
           }
           const hasPendingTool = candidates.some((candidate) => candidate.parts.some((part) =>
             isRecord(part) && part.type === "tool" && isRecord(part.state)
@@ -1088,3 +1123,4 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
   }
   return runtime
 }
+import { RetryableParticipantFailure } from '../manual-debate/manager.ts'

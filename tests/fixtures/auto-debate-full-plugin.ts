@@ -124,7 +124,7 @@ function lastUserText(messages: unknown): string {
   return ""
 }
 
-async function readBody(request: AsyncIterable<Uint8Array>): Promise<unknown> {
+export async function readBody(request: AsyncIterable<Uint8Array>): Promise<unknown> {
   const chunks: Buffer[] = []
   for await (const chunk of request) chunks.push(Buffer.from(chunk))
   const text = Buffer.concat(chunks).toString("utf8")
@@ -144,7 +144,7 @@ function toolCall(name: string, args: ParentAction, suffix: string) {
   }
 }
 
-function writeCompletion(
+export function writeCompletion(
   response: ServerResponse,
   body: RecordValue,
   text: string,
@@ -321,7 +321,7 @@ function providerServer(options: {
   })
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const server = createNetServer()
   await new Promise<void>((resolvePromise, reject) => {
     server.once("error", reject)
@@ -343,7 +343,7 @@ async function waitFor<T>(label: string, read: () => Promise<T | undefined | fal
   throw new Error(`Timed out waiting for Task 6 native acceptance: ${label}`)
 }
 
-async function startServer(binary: string, projectDirectory: string, port: number, environment: NodeJS.ProcessEnv,
+export async function startServer(binary: string, projectDirectory: string, port: number, environment: NodeJS.ProcessEnv,
   diagnostics: string[], debug = false): Promise<ChildProcess> {
   const child = spawn(binary, ["serve", "--hostname", "127.0.0.1", "--port", String(port), "--log-level", debug ? "DEBUG" : "ERROR"], {
     cwd: projectDirectory, env: environment, stdio: ["ignore", "pipe", "pipe"],
@@ -372,7 +372,7 @@ async function startServer(binary: string, projectDirectory: string, port: numbe
   return child
 }
 
-async function stopServer(child: ChildProcess): Promise<void> {
+export async function stopServer(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return
   const exited = new Promise<void>((resolvePromise) => child.once("exit", () => resolvePromise()))
   child.kill("SIGTERM")

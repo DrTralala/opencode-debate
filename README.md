@@ -50,7 +50,9 @@ Run a debate:
 /debate <topic>
 ```
 
-On success, the coordinator returns a final synthesis and prints the paths to the Markdown and HTML transcripts under `docs/debates/`. If HTML generation fails, the Markdown transcript is retained and the failure is reported.
+You can continue working in the same session while the three participants debate in the background. The receipt includes a debate ID and a private HTML preview path. Open the file after the first round finishes and refresh it for later rounds. The plugin renders the preview locally without a model call.
+
+When the debate ends, the main agent provides a synthesis and the plugin reports the final Markdown and HTML paths under `docs/debates/`. If HTML generation fails, the Markdown transcript is retained.
 
 To regenerate HTML without rerunning a debate, run the packaged generator from the project containing the transcripts. These examples assume the plugin is installed in the project's `node_modules`; for an OpenCode-managed installation, use the generator's path inside the installed package instead.
 
@@ -61,11 +63,11 @@ node node_modules/opencode-debate/dist/cli/scripts/generate_html.js --latest
 
 ## How It Works
 
-1. `/debate` validates the options and starts a hidden coordinator with three debate participants specified in `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode-debate/config.yaml`.
+1. `/debate` validates the options, records the request, and starts the three participants selected from `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode-debate/config.yaml`. It does not require automatic debates to be enabled.
 2. Round 1: Participants respond to the topic independently.
 3. Round 2: Participants receive one another's responses. They can now specify `consensus_reached` and `recommend_stopping` to end the debate early. If the conditions are not met, the debate continues to the next round.
 4. Round 3: Participants once again receive one another's responses. By default, this is the final round. They will also specify `consensus_reached` and `recommend_stopping`.
-5. Assuming the debate stops here, the coordinator synthesises the participants' responses and saves the results as both Markdown and HTML transcripts. It also provides a summary upon completion.
+5. The plugin saves each response as it arrives. Only a complete round can start the next round or update the preview. The main agent handles continuation questions and final synthesis when the owning session is idle.
 
 The conditions under which debates stop can be adjusted in `config.yaml`. See the [Configuration](#configuration) section.
 
@@ -219,6 +221,10 @@ mini_debate:
 Transcripts are stored locally under `docs/debates/`. They can contain sensitive source code or repository context. Please exercise caution when sharing these files or pushing them to remote Git repositories hosted on platforms such as GitHub. It is highly recommended that you add `docs/debates/` to your own `.gitignore`.
 
 ## Transcripts
+
+Manual debates also keep a private journal and preview under `<OpenCode state>/manual-debates/`, separate from the final transcripts. These files can contain the topic, participant responses and coordinator decisions; they are **not encrypted**. They remain on disk after completion.
+
+After an OpenCode process restart, send an ordinary message in the original session using the same agent. If the plugin can verify that the journal writer stopped, it reports the last saved phase, the number of recorded turns and any confirmed final paths. Recovery does **not** re-send prompts, grant more rounds, recreate files or confirm that a remote participant stopped. It does not take over a live job or assume a writer in a different Linux boot or PID namespace is dead.
 
 Each completed manual debate writes:
 

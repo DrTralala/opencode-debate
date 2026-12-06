@@ -254,7 +254,38 @@ function parseRound(roundNumber: number, lines: string[]): DebateRound {
   return { number: roundNumber, turns: turns as DebateRound["turns"] }
 }
 
-export function parseTranscript(
+/** Opt-in framing leaves legacy Markdown untouched. Mask verbatim blocks before
+ * interpreting headings, status lines and metadata, then restore only bodies. */
+function unframe(markdown: string) {
+  const token = /^# Debate: [^\r\n]+\n<!-- debate-content-v1: ([a-f0-9]{32}) -->\n/u.exec(markdown)?.[1]
+  const bodies = new Map<string,string>()
+  if (token) {
+    const pattern = new RegExp(`^<!-- BEGIN CONTENT ${token} -->\\n([\\s\\S]*?)\\n<!-- END CONTENT ${token} -->$`, 'gmu')
+    markdown = markdown.replace(pattern, (_match, text: string) => {
+      if (!text.trim()) fail('Empty framed content')
+      const key = `debate-content:${token}:${bodies.size}`; bodies.set(key,text); return key
+    })
+  }
+  return {markdown,bodies}
+}
+
+export function parseTranscript(markdown: string, options: { dateOnly?: boolean; expectedDate?: string } = {}): Transcript {
+  const frame = unframe(markdown)
+  const result = parseStructure(frame.markdown, options)
+  function restore(text: string) {
+    const value = frame.bodies.get(text); if (value === undefined) return text
+    frame.bodies.delete(text); return value
+  }
+  result.topic = restore(result.topic)
+  for (const round of result.rounds) for (const turn of round.turns) turn.text = restore(turn.text)
+  if (result.extensionDecisions !== null) result.extensionDecisions = restore(result.extensionDecisions)
+  if (result.jsonParsingProblems !== null) result.jsonParsingProblems = restore(result.jsonParsingProblems)
+  result.finalSynthesis = restore(result.finalSynthesis)
+  if (frame.bodies.size) fail('Misplaced framed content')
+  return result
+}
+
+function parseStructure(
   markdown: string,
   options: { dateOnly?: boolean; expectedDate?: string } = {},
 ): Transcript {
@@ -340,10 +371,11 @@ export function parseTranscript(
 
 export function validatePlaceholder(markdown: string): void {
   const placeholderLine = "**Date:** <timestamp>"
-  const lines = splitLinesKeepingEnds(markdown)
+  const masked = unframe(markdown).markdown
+  const lines = splitLinesKeepingEnds(masked)
   const metadataLines = lines.map((line) => line.replace(/[\r\n]+$/u, ""))
   const [metadata, metadataEnd] = parseMetadata(metadataLines)
-  const occurrences = markdown.split(placeholderLine).length - 1
+  const occurrences = masked.split(placeholderLine).length - 1
   if (metadata.get("Date") !== "<timestamp>" || occurrences !== 1) {
     fail("Markdown must contain exactly one canonical top-level Date placeholder")
   }
@@ -355,7 +387,7 @@ export function validatePlaceholder(markdown: string): void {
   const line = lines[lineIndex]
   const lineEnding = line.slice(line.replace(/[\r\n]+$/u, "").length)
   lines[lineIndex] = `**Date:** 2000-01-01${lineEnding}`
-  parseTranscript(lines.join(""), { dateOnly: true, expectedDate: "2000-01-01" })
+  parseTranscript(markdown.replace(placeholderLine,'**Date:** 2000-01-01'), { dateOnly: true, expectedDate: "2000-01-01" })
 }
 
 export function validateDated(markdown: string, date: string): void {
@@ -431,7 +463,17 @@ function optionalSection(title: string, value: string | null): string {
 }
 
 export function renderTranscript(markdown: string): string {
-  const transcript = parseTranscript(markdown)
+  return renderPage(parseTranscript(markdown), false)
+}
+
+export function renderRoundPreview(topic: string, names: readonly string[], rounds: DebateRound[]): string {
+  if (names.length !== 3 || !rounds.length) fail('Incomplete preview')
+  return renderPage({title:topic, topic, date:'', maximumRounds:0, roundsCompleted:rounds.length,
+    participants:names.map((name,i)=>[i+1,name]) as Transcript['participants'], consensusReached:'', rounds,
+    extensionDecisions:null,jsonParsingProblems:null,finalSynthesis:''}, true)
+}
+
+function renderPage(transcript: Transcript, preview: boolean): string {
   const content = renderContent(transcript)
   const headers = transcript.participants.map(([number, agent]) => `<th>Participant ${number}<span class="agent-name">${escaped(agentLabel(agent))}</span></th>`).join("")
   const rows = transcript.rounds.map((round, index) => roundRows(round, content.rounds[index])).join("")
@@ -484,7 +526,7 @@ export function renderTranscript(markdown: string): string {
 </head>
 <body>
 <h1>Debate: ${escaped(transcript.title)}</h1>
-<section class="metadata"><dl>${metadata}</dl></section>
+${preview ? `<section class="metadata"><strong>In progress</strong> · ${transcript.roundsCompleted} completed round(s)</section>` : `<section class="metadata"><dl>${metadata}</dl></section>`}
 <div class="topic-box"><strong>Topic:</strong> ${escaped(transcript.topic)}</div>
 <h2>Debate Rounds</h2>
 <table class="debate-table">
@@ -493,7 +535,7 @@ export function renderTranscript(markdown: string): string {
 <tbody>${rows}</tbody>
 </table>
 ${extensions}${problems}
-<section class="summary-section"><h2>Final Synthesis</h2><div class="markdown-body">${content.finalSynthesis}</div></section>
+${preview ? '' : `<section class="summary-section"><h2>Final Synthesis</h2><div class="markdown-body">${content.finalSynthesis}</div></section>`}
 </body>
 </html>
 `

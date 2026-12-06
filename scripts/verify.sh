@@ -182,15 +182,12 @@ assert_contains ".github/workflows/verify.yml" "GNU coreutils"
 assert_contains ".github/workflows/verify.yml" 'git config --global --add safe.directory "$GITHUB_WORKSPACE"'
 
 # Command routes to the debate agent; plugin hooks the command lifecycle.
-assert_contains ".opencode/commands/debate.md" "agent: debate"
+assert_contains ".opencode/commands/debate.md" "background debate"
 assert_contains ".opencode/commands/mini-debate.md" '$ARGUMENTS'
 assert_not_contains ".opencode/commands/mini-debate.md" "agent:"
-assert_contains ".opencode/plugin/debate.ts" "../../src/debate.ts"
-assert_contains ".opencode/plugin/debate.ts" "../../src/task-dispatch-guard.ts"
-assert_contains ".opencode/plugin/debate.ts" "../../src/mini-debate/plugin.ts"
-assert_contains ".opencode/plugin/debate.ts" "createTaskDispatchGuard"
-assert_contains ".opencode/plugin/debate.ts" "createMiniDebateController"
-assert_contains ".opencode/plugin/debate.ts" "createIntegrationConfigHook"
+assert_contains ".opencode/plugin/debate.ts" "createServer(loadEffectiveRegistry, false)"
+assert_contains "index.ts" "createManualPlugin(input,registry"
+assert_contains "index.ts" "createMiniDebateController("
 assert_contains ".opencode/plugin/debate.ts" "loadEffectiveRegistry"
 assert_not_contains ".opencode/plugin/debate.ts" "DEBATE_REGISTRY"
 assert_not_contains ".opencode/plugin/debate.ts" "TaskDispatchGuardPlugin"
