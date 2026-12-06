@@ -16,10 +16,8 @@ Ever find your agents stuck trying to implement a feature or fix a bug? Meet Ope
 - OpenCode 1.17.13 or later
 - Node.js 24.15.0 or later
 - Linux with `/proc/self/fd` available and a filesystem that supports hard links for saved transcripts
-- GNU coreutils `ln` at `/usr/bin/ln` (run `/usr/bin/ln --version` and look for `GNU coreutils`)
+- GNU coreutils `ln` at `/usr/bin/ln`
 - Access to models from different families (e.g. GPT, Claude and Gemini) is highly recommended
-
-Python is not required to run the plugin or its test suite.
 
 ## Installation
 
