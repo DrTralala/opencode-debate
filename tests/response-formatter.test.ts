@@ -1,14 +1,12 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { pathToFileURL } from "node:url"
 import test from "node:test"
 import {
   FORMAT_DEBATE_RESPONSE_TOOL,
   ResponseFormatterPlugin,
-  responseFormatterScriptPath,
   runResponseFormatter,
 } from "../src/response-formatter.ts"
 import { createServer } from "../index.ts"
@@ -47,21 +45,21 @@ async function applyRuntimeConfig(config: any): Promise<any> {
   return config
 }
 
-test("formatter script resolves relative to the installed package module", () => {
-  assert.equal(
-    responseFormatterScriptPath("file:///opt/opencode-debate/src/response-formatter.ts"),
-    "/opt/opencode-debate/scripts/format_response.py",
-  )
-})
-
-test("formatter wrapper sends the response through stdin and returns canonical JSON", () => {
+test("formatter returns Python-compatible canonical JSON", () => {
   assert.equal(
     runResponseFormatter('prefix {"turn":"line 1\\nline 2"} suffix', "round1"),
     '{"turn": "line 1\\nline 2"}',
   )
 })
 
-test("formatter wrapper repairs literal control characters inside strings", () => {
+test("formatter accepts JSON whitespace outside strings", () => {
+  assert.equal(
+    runResponseFormatter('\n\t{\r\n "turn"\t:\n "whitespace"\r\n}\n', "round1"),
+    '{"turn": "whitespace"}',
+  )
+})
+
+test("formatter repairs literal control characters inside strings", () => {
   const turn = "line 1\nline 2\r\t\b\f\u0000\u0001\u001f"
 
   assert.equal(
@@ -70,54 +68,64 @@ test("formatter wrapper repairs literal control characters inside strings", () =
   )
 })
 
-test("formatter wrapper propagates strict formatter diagnostics", () => {
+test("formatter preserves JSON escapes, turn whitespace, and default ASCII escaping", () => {
+  const raw = String.raw`{"turn":"  line\nquote: \"yes\" slash: \\ nul: \u0000 — café  "}`
+  assert.equal(
+    runResponseFormatter(raw, "round1"),
+    '{"turn": "  line\\nquote: \\"yes\\" slash: \\\\ nul: \\u0000 \\u2014 caf\\u00e9  "}',
+  )
+})
+
+test("formatter validates both later-round statuses and preserves field order", () => {
+  assert.equal(
+    runResponseFormatter(
+      'prefix {"turn":"refined position", "consensus_reached":false, "recommend_stopping":true} suffix',
+      "round2",
+    ),
+    '{"turn": "refined position", "consensus_reached": false, "recommend_stopping": true}',
+  )
+})
+
+test("formatter rejects duplicate object keys at every nesting level", () => {
+  for (const [raw, schema, field] of [
+    ['{"turn":"first","turn":"second"}', "round1", "turn"],
+    ['{"turn":"later","consensus_reached":true,"consensus_reached":false,"recommend_stopping":true}', "round2", "consensus_reached"],
+    ['{"turn":"later","consensus_reached":false,"recommend_stopping":true,"recommend_stopping":false}', "round2", "recommend_stopping"],
+    ['{"turn":"valid","unused":{"x":1,"x":2}}', "round1", "x"],
+  ] as const) {
+    assert.throws(() => runResponseFormatter(raw, schema), new RegExp(`Duplicate JSON object key: ${field}`))
+  }
+})
+
+test("formatter reports malformed JSON with line and column", () => {
+  assert.throws(
+    () => runResponseFormatter('prefix\n{\n  "turn": "missing comma"\n  "other": "value"\n}', "round1"),
+    /format_response: Malformed JSON at line 3, column 3: Expecting ',' delimiter/,
+  )
+})
+
+test("formatter propagates strict schema and value diagnostics", () => {
   assert.throws(
     () => runResponseFormatter('{"turn":""}', "round1"),
     /format_response: turn must be a non-empty string/,
   )
-})
-
-test("formatter wrapper reports when python3 is unavailable", (t) => {
-  const emptyPath = mkdtempSync(join(tmpdir(), "debate-no-python-"))
-  t.after(() => rmSync(emptyPath, { recursive: true, force: true }))
-
   assert.throws(
-    () => runResponseFormatter('{"turn":"valid"}', "round1", {
-      env: { ...process.env, PATH: emptyPath },
-    }),
-    /python3.*PATH/i,
+    () => runResponseFormatter('{"turn":"valid"}', "round2"),
+    /missing required field\(s\): consensus_reached, recommend_stopping/,
   )
-})
-
-test("formatter wrapper invokes python3 directly without a shell", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "debate-no-shell-"))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const bin = join(root, "bin")
-  const marker = join(root, "shell-injected")
-  mkdirSync(bin)
-  const fakePython = join(bin, "python3")
-  writeFileSync(fakePython, "#!/bin/sh\nwhile IFS= read -r line; do :; done\nprintf '%s\\n' '{\"turn\": \"safe\"}'\n")
-  chmodSync(fakePython, 0o755)
-  const dangerousModuleUrl = pathToFileURL(
-    join(root, "plugin;touch${IFS}$FORMATTER_MARKER;#", "src", "response-formatter.ts"),
-  ).href
-
-  const options = {
-    moduleUrl: dangerousModuleUrl,
-    env: {
-      ...process.env,
-      PATH: bin,
-      FORMATTER_MARKER: marker,
-    },
-  }
-  const output = runResponseFormatter('{"turn":"safe"}', "round1", options)
-
-  assert.equal(output, '{"turn": "safe"}')
-  assert.equal(existsSync(marker), false)
-
-  // Input larger than the pipe buffer fails with EPIPE unless the stub really
-  // drains stdin under this restricted PATH.
-  assert.equal(runResponseFormatter("x".repeat(256 * 1024), "round1", options), '{"turn": "safe"}')
+  assert.throws(
+    () => runResponseFormatter('{"turn":"first round", "consensus_reached":true}', "round1"),
+    /unexpected field\(s\): consensus_reached/,
+  )
+  assert.throws(
+    () => runResponseFormatter('{"turn":"later", "consensus_reached":"false", "recommend_stopping":true}', "round2"),
+    /consensus_reached must be a boolean/,
+  )
+  assert.throws(() => runResponseFormatter('{"turn":42}', "round1"), /turn must be a non-empty string/)
+  assert.throws(() => runResponseFormatter('{"turn":"valid"}', "round3" as never), /schema must be round1 or round2/)
+  assert.throws(() => runResponseFormatter("plain Markdown", "round1"), /Response does not contain a JSON object/)
+  assert.throws(() => runResponseFormatter('{"turn":"first"} and {"turn":"second"}', "round1"), /Malformed JSON/)
+  assert.throws(() => runResponseFormatter('{"turn"\u0000:"response"}', "round1"), /Malformed JSON/)
 })
 
 test("response formatter plugin registers an executable custom tool", async () => {

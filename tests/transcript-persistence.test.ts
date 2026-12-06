@@ -445,22 +445,10 @@ test("publication rejects a moved transcript directory before returning a stale 
   const outside = mkdtempSync(join(tmpdir(), "debate-persistence-race-outside-"))
   const barrier = join(directory, "publication-barrier")
   const attacker = runDirectorySwapAttacker(directory, outside, barrier)
-  const generationMarker = join(directory, "generation-called")
-  const pythonWrapper = join(directory, "recording-python3")
-  writeFileSync(
-    pythonWrapper,
-    `#!/bin/sh
-if [ "$2" = "--validate-stdin" ]; then exec python3 "$@"; fi
-touch "${generationMarker}"
-exec python3 "$@"
-`,
-  )
-  chmodSync(pythonWrapper, 0o755)
   try {
     assert.throws(
       () => persistDebateTranscript(VALID_MARKDOWN, "race", {
         ...options(directory),
-        pythonExecutable: pythonWrapper,
         publicationBarrier: barrier,
       }),
       /canonical|directory|moved|symlink/i,
@@ -472,7 +460,6 @@ exec python3 "$@"
       readdirSync(join(directory, "docs", "debates-real")),
       [],
     )
-    assert.equal(existsSync(generationMarker), false)
   } finally {
     rmSync(directory, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })
@@ -485,24 +472,12 @@ test("publication rejects a transcript directory moved outside the project", asy
   const movedOutside = join(outside, "moved-debates")
   const barrier = join(directory, "outside-publication-barrier")
   const attacker = runOutsideDirectoryMoveAttacker(directory, outside, barrier)
-  const generationMarker = join(directory, "outside-generation-called")
-  const pythonWrapper = join(directory, "outside-recording-python3")
-  writeFileSync(
-    pythonWrapper,
-    `#!/bin/sh
-if [ "$2" = "--validate-stdin" ]; then exec python3 "$@"; fi
-touch "${generationMarker}"
-exec python3 "$@"
-`,
-  )
-  chmodSync(pythonWrapper, 0o755)
   let returnedPath: string | undefined
   try {
     assert.throws(
       () => {
         returnedPath = persistDebateTranscript(VALID_MARKDOWN, "outside-race", {
           ...options(directory),
-          pythonExecutable: pythonWrapper,
           publicationBarrier: barrier,
         }).markdownPath
       },
@@ -511,7 +486,6 @@ exec python3 "$@"
 
     assert.equal(await attacker, 0)
     assert.equal(returnedPath, undefined)
-    assert.equal(existsSync(generationMarker), false)
     assert.deepEqual(
       readdirSync(outside).filter((name) => name.endsWith(".md")),
       [],
@@ -693,41 +667,58 @@ test("separate persistence processes publish complete transcripts without clobbe
   }
 })
 
-test("HTML generation receives the exact claimed Markdown path", () => {
+test("HTML generation renders the transcript at its exact claimed Markdown path", () => {
   const directory = temporaryProject()
   try {
-    const result = persistDebateTranscript(VALID_MARKDOWN, "exact-path", options(directory))
+    const source = VALID_MARKDOWN.replace("First turn.", "Rendered from the exact claimed transcript.")
+    const result = persistDebateTranscript(source, "exact-path", options(directory))
 
+    assert.ok(result.htmlPath)
     assert.equal(result.htmlPath, result.markdownPath.replace(/\.md$/, ".html"))
     assert.equal(existsSync(result.htmlPath), true)
+    assert.match(readFileSync(result.htmlPath, "utf8"), /Rendered from the exact claimed transcript\./)
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
 })
 
-test("HTML generation is invoked with the exact claimed path rather than --latest", () => {
+test("publication invokes GNU ln with inherited descriptors for the claimed transcript", () => {
   const directory = temporaryProject()
-  const bin = join(directory, "recording-python3")
+  const bin = join(directory, "recording-ln")
   const argumentsPath = join(directory, "arguments.txt")
   writeFileSync(
     bin,
     `#!/bin/sh
-cat >/dev/null
 printf '%s\n' "$@" > "${argumentsPath}"
-if [ "$2" = "--validate-stdin" ]; then exit 0; fi
-exit 0
+exec /usr/bin/ln "$@"
 `,
   )
   chmodSync(bin, 0o755)
   try {
     const result = persistDebateTranscript(VALID_MARKDOWN, "claimed-path", {
       ...options(directory),
-      pythonExecutable: bin,
+      lnExecutable: bin,
     })
 
-     const args = readFileSync(argumentsPath, "utf8")
-     assert.match(args, new RegExp(`^.*\\n${result.markdownPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n--publication-token\\n`))
-    assert.doesNotMatch(args, /--latest/)
+    const args = readFileSync(argumentsPath, "utf8")
+    assert.match(args, /^-L\n-T\n--\n\/proc\/self\/fd\/3\n\/proc\/self\/fd\/4\/2026-08-13-claimed-path\.md\n$/)
+    assert.equal(readFileSync(result.markdownPath, "utf8"), VALID_MARKDOWN.replace("<timestamp>", "2026-08-13"))
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("publication reports when GNU coreutils ln is unavailable", () => {
+  const directory = temporaryProject()
+  try {
+    assert.throws(
+      () => persistDebateTranscript(VALID_MARKDOWN, "missing-ln", {
+        ...options(directory),
+        lnExecutable: join(directory, "missing-ln"),
+      }),
+      /GNU coreutils ln.*not found/,
+    )
+    assert.deepEqual(markdownFiles(directory), [])
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
@@ -746,24 +737,20 @@ test("invalid canonical Markdown is rejected before any files are created", () =
   }
 })
 
-test("HTML generation failure preserves Markdown and reports a concise failure", () => {
+test("HTML publication failure preserves Markdown and reports a concise failure", () => {
   const directory = temporaryProject()
-  const bin = join(directory, "fake-python3")
-  mkdirSync(directory, { recursive: true })
-  writeFileSync(
-    bin,
-    "#!/bin/sh\ncat >/dev/null\nif [ \"$2\" = \"--validate-stdin\" ]; then exit 0; fi\nprintf '%s\\n' 'renderer unavailable' >&2\nexit 7\n",
-  )
-  chmodSync(bin, 0o755)
   try {
-    const result = persistDebateTranscript(VALID_MARKDOWN, "html-failure", {
-      ...options(directory),
-      pythonExecutable: bin,
-    })
+    mkdirSync(join(directory, "docs", "debates"), { recursive: true })
+    mkdirSync(join(directory, "docs", "debates", "2026-08-13-html-failure.html"))
+    const result = persistDebateTranscript(VALID_MARKDOWN, "html-failure", options(directory))
 
     assert.equal(result.htmlPath, undefined)
-    assert.match(result.generationError ?? "", /renderer unavailable/)
+    assert.match(result.generationError ?? "", /directory|exist|rename/i)
     assert.equal(existsSync(result.markdownPath), true)
+    assert.deepEqual(
+      readdirSync(join(directory, "docs", "debates")).filter((name) => name.endsWith(".tmp")),
+      [],
+    )
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

@@ -15,9 +15,11 @@ Ever find your agents stuck trying to implement a feature or fix a bug? Meet Ope
 
 - OpenCode 1.17.13 or later
 - Node.js 24.15.0 or later
-- Python 3.9 or later
-- Linux (other platforms have not been tested)
+- Linux with `/proc/self/fd` available and a filesystem that supports hard links for saved transcripts
+- GNU coreutils `ln` at `/usr/bin/ln` (run `/usr/bin/ln --version` and look for `GNU coreutils`)
 - Access to models from different families (e.g. GPT, Claude and Gemini) is highly recommended
+
+Python is not required to run the plugin or its test suite.
 
 ## Installation
 
@@ -49,6 +51,13 @@ Run a debate:
 ```
 
 On success, the coordinator returns a final synthesis and prints the paths to the Markdown and HTML transcripts under `docs/debates/`. If HTML generation fails, the Markdown transcript is retained and the failure is reported.
+
+To regenerate HTML without rerunning a debate, run the packaged generator from the project containing the transcripts. These examples assume the plugin is installed in the project's `node_modules`; for an OpenCode-managed installation, use the generator's path inside the installed package instead.
+
+```sh
+node node_modules/opencode-debate/dist/cli/scripts/generate_html.js docs/debates/2026-12-07-example.md
+node node_modules/opencode-debate/dist/cli/scripts/generate_html.js --latest
+```
 
 ## How It Works
 

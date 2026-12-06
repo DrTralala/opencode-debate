@@ -1,19 +1,13 @@
-import { spawnSync } from "node:child_process"
-import { fileURLToPath } from "node:url"
 import { tool, type Config, type Plugin, type ToolDefinition } from "@opencode-ai/plugin"
 import {
   PERSIST_DEBATE_TRANSCRIPT_TOOL,
   createTranscriptPersistenceTool,
 } from "./transcript-persistence.ts"
+import { formatResponse, ResponseFormatError } from "./response-parser.ts"
 
 export type DebateResponseSchema = "round1" | "round2"
 
 export const FORMAT_DEBATE_RESPONSE_TOOL = "format_debate_response"
-
-export type RunResponseFormatterOptions = {
-  moduleUrl?: string
-  env?: NodeJS.ProcessEnv
-}
 
 type PermissionAction = "allow" | "ask" | "deny"
 type PermissionConfiguration = PermissionAction | Record<string, unknown>
@@ -22,42 +16,21 @@ const COORDINATOR_ONLY_TOOLS = [
   PERSIST_DEBATE_TRANSCRIPT_TOOL,
 ] as const
 
-export function responseFormatterScriptPath(moduleUrl: string = import.meta.url): string {
-  return fileURLToPath(new URL("../scripts/format_response.py", moduleUrl))
-}
-
 export function runResponseFormatter(
   response: string,
   schema: DebateResponseSchema,
-  options: RunResponseFormatterOptions = {},
 ): string {
-  const result = spawnSync(
-    "python3",
-    [responseFormatterScriptPath(options.moduleUrl), "--schema", schema],
-    {
-      encoding: "utf8",
-      input: response,
-      shell: false,
-      ...(options.env === undefined ? {} : { env: options.env }),
-    },
-  )
-
-  if (result.error) {
-    if ("code" in result.error && result.error.code === "ENOENT") {
-      throw new Error("Unable to run debate response formatter: python3 was not found on PATH")
+  try {
+    return formatResponse(response, schema)
+  } catch (error) {
+    if (error instanceof ResponseFormatError) {
+      throw new Error(`format_response: ${error.message}`)
     }
-    throw new Error(`Unable to run debate response formatter: ${result.error.message}`)
+    throw error
   }
-  if (result.status !== 0) {
-    const diagnostic = result.stderr.trim()
-    throw new Error(
-      diagnostic || `Debate response formatter exited with status ${result.status ?? "unknown"}`,
-    )
-  }
-  return result.stdout.trimEnd()
 }
 
-export function createResponseFormatterTool(moduleUrl: string = import.meta.url): ToolDefinition {
+export function createResponseFormatterTool(_moduleUrl: string = import.meta.url): ToolDefinition {
   return tool({
     description: "Validate and canonicalise a debate participant response.",
     args: {
@@ -65,7 +38,7 @@ export function createResponseFormatterTool(moduleUrl: string = import.meta.url)
       schema: tool.schema.enum(["round1", "round2"]).describe("Debate response schema to enforce."),
     },
     async execute({ response, schema }) {
-      return runResponseFormatter(response, schema, { moduleUrl })
+      return runResponseFormatter(response, schema)
     },
   })
 }

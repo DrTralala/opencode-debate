@@ -8,11 +8,11 @@ const expected = [
   "LICENSE",
   "README.md",
   "config.example.yaml",
+  "dist/cli/scripts/generate_html.js",
+  "dist/cli/scripts/render_markdown.mjs",
+  "dist/cli/src/transcript-format.js",
   "index.ts",
   "package.json",
-  "scripts/format_response.py",
-  "scripts/generate_html.py",
-  "scripts/publish_transcript.py",
   "scripts/render_markdown.mjs",
   "src/auto-debate/audit.ts",
   "src/auto-debate/checkpoint.ts",
@@ -34,8 +34,11 @@ const expected = [
   "src/mini-debate/protocol.ts",
   "src/participants.ts",
   "src/response-formatter.ts",
+  "src/response-parser.ts",
   "src/task-dispatch-guard.ts",
+  "src/transcript-format.ts",
   "src/transcript-persistence.ts",
+  "src/transcript-publication.ts",
 ].sort()
 
 export function assertPackageFiles(paths) {

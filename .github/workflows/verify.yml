@@ -10,12 +10,30 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    container:
+      image: node:24.15.0-bookworm-slim
     steps:
+      - name: Confirm Node version and Python-free Linux
+        run: |
+          test "$(node --version)" = "v24.15.0"
+          if command -v python3 >/dev/null 2>&1; then
+            printf '%s\n' "Python must not be installed in the verification container" >&2
+            exit 1
+          fi
+      - name: Install Git and GNU coreutils
+        run: apt-get update && apt-get install --yes --no-install-recommends git coreutils
+      - name: Confirm GNU ln and Python-free toolchain
+        run: |
+          test "$(node --version)" = "v24.15.0"
+          if command -v python3 >/dev/null 2>&1; then
+            printf '%s\n' "Python must not be installed in the verification container" >&2
+            exit 1
+          fi
+          test -x /usr/bin/ln
+          /usr/bin/ln --version | grep -Fq "GNU coreutils"
+      - name: Trust the checkout for Git repository checks
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24.15.0
-          cache: npm
       - run: npm ci
       - name: Run verification
         run: sh scripts/verify.sh

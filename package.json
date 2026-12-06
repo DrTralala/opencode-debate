@@ -21,13 +21,10 @@
   ],
   "files": [
     "config.example.yaml",
+    "dist/cli/",
     "index.ts",
-    "src/",
-    "src/transcript-persistence.ts",
-    "scripts/format_response.py",
-    "scripts/generate_html.py",
-    "scripts/publish_transcript.py",
-    "scripts/render_markdown.mjs"
+    "scripts/render_markdown.mjs",
+    "src/"
   ],
   "publishConfig": {
     "access": "public"
@@ -40,7 +37,9 @@
   "scripts": {
     "test": "node --test tests/*.test.ts tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
-    "pack:check": "node scripts/check_package.mjs"
+    "pack:check": "node scripts/check_package.mjs",
+    "prepack": "node scripts/build_cli.mjs build",
+    "postpack": "node scripts/build_cli.mjs clean"
   },
   "peerDependencies": {
     "@opencode-ai/plugin": ">=1.17.13",

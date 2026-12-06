@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 set -eu
 
-# Static repository contract checks plus Python and Node behavioural suites and
-# TypeScript typechecking. Run with: sh scripts/verify.sh (after `npm install`).
+# Static repository contract checks plus Node behavioural tests, packed-install
+# smoke coverage, and TypeScript typechecking. Run with: sh scripts/verify.sh.
 
 fail() {
   printf '%s\n' "verify: $*" >&2
@@ -54,8 +54,7 @@ assert_present "config.example.yaml"
 assert_tracked "LICENSE"
 assert_tracked "tests/debate.test.ts"
 assert_present "tests/participants.test.ts"
-assert_tracked "tests/test_generate_html.py"
-assert_tracked "tests/test_format_response.py"
+assert_present "tests/generate-html.test.ts"
 assert_tracked ".opencode/agents/debate.md"
 assert_tracked ".opencode/agents/debate-openai.md"
 assert_tracked ".opencode/agents/debate-glm.md"
@@ -71,6 +70,9 @@ assert_tracked "tsconfig.json"
 assert_tracked "src/participants.ts"
 assert_tracked "src/response-formatter.ts"
 assert_present "src/transcript-persistence.ts"
+assert_present "src/transcript-format.ts"
+assert_present "src/transcript-publication.ts"
+assert_present "src/response-parser.ts"
 assert_present "src/task-dispatch-guard.ts"
 assert_tracked "src/mini-debate/plugin.ts"
 assert_tracked "src/mini-debate/arguments.ts"
@@ -79,12 +81,12 @@ assert_tracked "src/mini-debate/prompts.ts"
 assert_tracked "src/mini-debate/protocol.ts"
 assert_tracked "scripts/debate-participant-body.md"
 assert_tracked "scripts/gen-participants.ts"
-assert_tracked "scripts/generate_html.py"
-assert_present "scripts/publish_transcript.py"
-assert_tracked "scripts/format_response.py"
+assert_present "scripts/generate_html.ts"
+assert_present "scripts/build_cli.mjs"
 assert_tracked "scripts/render_markdown.mjs"
 assert_tracked "scripts/check_package.mjs"
 assert_tracked "scripts/verify.sh"
+assert_present "scripts/smoke_packed_install.mjs"
 assert_tracked "README.md"
 assert_tracked "tests/render_markdown.test.mjs"
 assert_tracked "tests/check_package.test.mjs"
@@ -98,16 +100,20 @@ assert_not_contains "package.json" '"private"'
 assert_contains "package.json" '"author": "DrTralala <drtralala@outlook.com>"'
 assert_contains "package.json" '"files": ['
 assert_contains "package.json" '"config.example.yaml"'
+assert_contains "package.json" '"dist/cli/"'
+assert_contains "package.json" '"prepack": "node scripts/build_cli.mjs build"'
+assert_contains "package.json" '"postpack": "node scripts/build_cli.mjs clean"'
 assert_contains "package.json" '"yaml": "2.9.0"'
-assert_contains "package.json" '"scripts/generate_html.py"'
-assert_contains "package.json" '"scripts/publish_transcript.py"'
-assert_contains "package.json" '"scripts/format_response.py"'
+assert_contains "package.json" '"scripts/render_markdown.mjs"'
+assert_not_contains "package.json" '"scripts/generate_html.py"'
+assert_not_contains "package.json" '"generate_html.py"'
+assert_not_contains "package.json" '"scripts/publish_transcript.py"'
+assert_not_contains "package.json" '"scripts/format_response.py"'
 assert_contains "package.json" '"publishConfig": {'
 assert_contains "package.json" '"access": "public"'
 assert_contains "README.md" '"opencode-debate@latest"'
 assert_contains "README.md" 'https://github.com/DrTralala/opencode-debate/releases/latest'
 assert_contains "README.md" 'img.shields.io/github/v/release/DrTralala/opencode-debate?label=version&color=blue&sort=date&style=flat-square'
-assert_contains "README.md" 'Python 3.9 or later'
 assert_contains "README.md" 'docs/debates/'
 assert_contains "README.md" '${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode-debate/config.yaml'
 assert_contains "README.md" 'atomically creates it as an exact copy'
@@ -170,6 +176,10 @@ assert_contains ".github/workflows/publish.yml" "contents: read"
 assert_contains ".github/workflows/publish.yml" "npm publish"
 assert_not_contains ".github/workflows/publish.yml" "NPM_TOKEN"
 assert_not_contains ".github/workflows/publish.yml" "NODE_AUTH_TOKEN"
+assert_contains ".github/workflows/verify.yml" "node:24.15.0-bookworm-slim"
+assert_contains ".github/workflows/verify.yml" "python3"
+assert_contains ".github/workflows/verify.yml" "GNU coreutils"
+assert_contains ".github/workflows/verify.yml" 'git config --global --add safe.directory "$GITHUB_WORKSPACE"'
 
 # Command routes to the debate agent; plugin hooks the command lifecycle.
 assert_contains ".opencode/commands/debate.md" "agent: debate"
@@ -288,10 +298,7 @@ assert_line "config.example.yaml" "version: 2"
 assert_contains "config.example.yaml" "  alt:"
 assert_contains "config.example.yaml" "  set: alt"
 
-# Behavioural checks: Python and Node unit tests and TypeScript typechecking.
-command -v python3 >/dev/null 2>&1 || fail "python3 is required to generate transcript HTML"
-python3 -m unittest discover -s tests -p 'test_*.py' || fail "Python test suite failed"
-
+# Behavioural checks: Node unit tests, the installed tarball, and TypeScript.
 test_output=$(node --test tests/*.test.ts tests/*.test.mjs 2>&1) || {
   printf '%s\n' "$test_output" >&2
   fail "test suite failed (run 'npm test' for details)"
@@ -299,6 +306,7 @@ test_output=$(node --test tests/*.test.ts tests/*.test.mjs 2>&1) || {
 printf '%s\n' "$test_output" | grep -Fq "MODULE_TYPELESS_PACKAGE_JSON" && fail "test suite emitted MODULE_TYPELESS_PACKAGE_JSON warning"
 
 npm run pack:check || fail "npm package contents are incorrect"
+node scripts/smoke_packed_install.mjs || fail "packed installer smoke failed"
 
 if [ ! -x "node_modules/.bin/tsc" ]; then
   fail "typescript not installed; run 'npm install' before verifying"
