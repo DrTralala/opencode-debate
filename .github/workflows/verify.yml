@@ -20,8 +20,8 @@ jobs:
             printf '%s\n' "Python must not be installed in the verification container" >&2
             exit 1
           fi
-      - name: Install Git and GNU coreutils
-        run: apt-get update && apt-get install --yes --no-install-recommends git coreutils
+      - name: Install Git, CA certificates and GNU coreutils
+        run: apt-get update && apt-get install --yes --no-install-recommends git ca-certificates coreutils
       - name: Confirm GNU ln and Python-free toolchain
         run: |
           test "$(node --version)" = "v24.15.0"
