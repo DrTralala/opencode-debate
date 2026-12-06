@@ -92,7 +92,11 @@ The `--participant:<name>` form remains supported as an alias for `--participant
 > [!CAUTION]
 > This can become expensive if you do not know what you are doing. Use at your own risk.
 
-When enabled, the agent can automatically spawn a debate. This is done at the agent's discretion, usually when there is material uncertainty. It can request additional cycles of debate if it considers the answers inadequate.
+When enabled, the agent can automatically spawn a debate. This is done at the agent's discretion, usually when there is material uncertainty. It can request additional cycles of debate if it considers the answers inadequate. Below is the default prompt fed to the agent about when to start automatic debates (see [Configuration](#configuration) section to specify a custom prompt):
+
+> Use automatic debate only when a decision has material uncertainty that independent specialist views could plausibly reduce; do not use it for routine or already-certain questions.
+>
+> Before starting, make a neutral brief that separates the question, objective, established facts, assumptions, constraints, alternatives, the specific uncertainty, and the needed outcome.
 
 This behaviour can be overridden on a per-session basis:
 
@@ -199,6 +203,7 @@ mini_debate:
 
 - `continuation` can be either `ask` or `discretion`, with the latter allowing the model to decide.
 - Values of `1` or `2` are invalid for `max_rounds`. A value of `0` means unlimited rounds.
+- if `auto_debate` is enabled, you can specify `prompt` as a sub-parameter to define a custom prompt
 
 ## Privacy Concerns
 
