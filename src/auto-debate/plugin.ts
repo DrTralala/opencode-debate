@@ -6,7 +6,7 @@ import type { DebateParticipant, DebateRegistry } from "../participants.ts"
 import { runResponseFormatter } from "../response-formatter.ts"
 import { AUTOMATIC_PARTICIPANT_PREFIX, discussionAudit, discussionSummary } from "./audit.ts"
 import { createManager, type Manager } from "./manager.ts"
-import { MAIN_AGENT_INSTRUCTIONS } from "./prompts.ts"
+import { buildMainAgentInstructions } from "./prompts.ts"
 import { parseControl, roundBudget } from "./state.ts"
 import { createRuntime } from "./opencode.ts"
 import { checkpointTranscript } from "./transcripts.ts"
@@ -367,6 +367,7 @@ function conciseReminder(discussions: readonly Discussion[]): string {
 
 export function createAutomaticDebatePlugin(registry: DebateRegistry): Plugin {
   const prepared = managerRegistry(registry)
+  const startRule = registry.autoDebate?.prompt
   return async (input) => {
     const runtime = createRuntime(input, { storage: "auto" })
     const manager: Manager = createManager({
@@ -435,7 +436,7 @@ export function createAutomaticDebatePlugin(registry: DebateRegistry): Plugin {
 
     const automaticTool = tool({
       description: [
-        "Use automatic debate only when a decision has material uncertainty that independent specialist views could plausibly reduce; do not use it for routine or already-certain questions.",
+        startRule ?? "Use automatic debate only when a decision has material uncertainty that independent specialist views could plausibly reduce; do not use it for routine or already-certain questions.",
         "Before starting, make a neutral brief that separates the question, objective, established facts, assumptions, constraints, alternatives, the specific uncertainty, and the needed outcome.",
         "Tool access is governed by OpenCode permissions, independently of feature state; never treat configuration enabled as permission to bypass a tool restriction or explicit denial. Do not enable the feature merely because this tool is available; a disabled start requires the user to enable this session with /debate-auto on.",
         "Check status before acting on an existing discussion. The discussion-wide round budget is a total across cycles; resume never replenishes it. Zero means unlimited total rounds, with evaluation checkpoints after at most three rounds per cycle rather than a hard cap.",
@@ -608,7 +609,7 @@ export function createAutomaticDebatePlugin(registry: DebateRegistry): Plugin {
           await authorizeOwner(owner)
           const discussions = await manager.status(owner)
           if (discussions.length === 0) return
-          output.system.push(MAIN_AGENT_INSTRUCTIONS, conciseReminder(discussions))
+          output.system.push(buildMainAgentInstructions(startRule), conciseReminder(discussions))
         } catch {
           // A stale, deleted, or no-longer-primary session receives no automatic instructions.
         }

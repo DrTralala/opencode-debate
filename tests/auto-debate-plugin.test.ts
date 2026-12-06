@@ -349,6 +349,26 @@ test("eligible main agents receive uncertainty-trigger guidance through the perm
   assert.deepEqual(freshMainSystem.system, [], "guidance must not be globally injected before a verified owner exists")
 })
 
+test("a custom rule replaces the default start criterion in both main-agent prompts", async () => {
+  const prompt = "Debate incompatible APIs.\nSkip formatting changes."
+  const value = enabledRegistry()
+  const { hooks } = await makePlugin({ ...value, autoDebate: { ...value.autoDebate!, prompt } })
+  try {
+    const description = hooks.tool!.auto_debate.description
+    assert.ok(description.startsWith(prompt))
+    assert.doesNotMatch(description, /decision has material uncertainty/)
+    assert.match(description, /Before starting, make a neutral brief/)
+
+    await execute(hooks, { action: "start", brief })
+    const output = { system: [] as string[] }
+    await hooks["experimental.chat.system.transform"]!({ sessionID: ownerA.sessionID, model: {} as never }, output)
+    const system = output.system.join("\n")
+    assert.ok(system.includes(prompt))
+    assert.doesNotMatch(system, /Start only when the question has material uncertainty/)
+    assert.match(system, /Write a neutral brief/)
+  } finally { await hooks.dispose?.() }
+})
+
 test("plugin config uses its supplied agent modes without a re-entrant native agent lookup", async () => {
   const fake = fakeInput()
   const app = (fake.input as unknown as { client: { app: { agents: (...args: never[]) => Promise<unknown> } } }).client.app

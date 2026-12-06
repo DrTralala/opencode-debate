@@ -37,6 +37,8 @@ sets:
 auto_debate:
   enabled: true
   set: alt
+  # Optional non-blank rule for when to start a debate. Omit to keep the default.
+  # prompt: "Start a debate before choosing between incompatible API designs."
   # Total rounds across resumes. Use 0 only to allow unlimited rounds.
   max_rounds: 3
   persist_transcripts: true

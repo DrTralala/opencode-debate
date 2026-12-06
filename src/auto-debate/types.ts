@@ -3,6 +3,7 @@ import type { DebateParticipant } from "../participants.ts"
 export type AutoDebateConfig = Readonly<{
   enabled: boolean
   set?: string
+  prompt?: string
   /** Zero is the explicit unlimited setting; finite limits are safe integers of at least three. */
   maxRounds: number
   persistTranscripts: boolean

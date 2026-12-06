@@ -208,6 +208,19 @@ test("auto-debate set selects an existing alternate without changing the manual 
   })
 })
 
+test("auto-debate prompt preserves a multiline rule in the loaded registry", () => {
+  const source = configWithAutoDebate("  prompt: |-\n    Debate API changes.\n    Skip formatting changes.\n")
+  withTempConfig(source, (path) => {
+    assert.equal(loadPackagedRegistry(path).autoDebate?.prompt, "Debate API changes.\nSkip formatting changes.")
+  })
+})
+
+test("auto-debate prompt rejects blank and non-string values", () => {
+  for (const value of ["", '""', '"   "', "null", "true", "1", "[]", "{}"]) {
+    assertInvalidConfig(configWithAutoDebate(`  prompt: ${value}\n`), "auto_debate.prompt", /non-empty string/i)
+  }
+})
+
 test("auto-debate set rejects empty and non-string values", () => {
   for (const value of ['""', '"   "', "null", "true", "1", "[]", "{}"])
     assertInvalidConfig(configWithAutoDebate(`  set: ${value}\n`), "auto_debate.set", /non-empty string/i)

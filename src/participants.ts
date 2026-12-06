@@ -93,7 +93,7 @@ export type ParticipantConfigPaths = {
 const TOP_LEVEL_FIELDS = new Set(["version", "participants", "sets", "auto_debate", "mini_debate"])
 const PARTICIPANT_FIELDS = new Set(["description", "model", "variant"])
 const SET_FIELDS = new Set(["participants", "default", "continuation"])
-const AUTO_DEBATE_FIELDS = new Set(["enabled", "set", "max_rounds", "persist_transcripts"])
+const AUTO_DEBATE_FIELDS = new Set(["enabled", "set", "prompt", "max_rounds", "persist_transcripts"])
 const MINI_DEBATE_FIELDS = new Set(["enabled", "participant", "max_rounds"])
 const MINI_DEBATE_MIN_ROUNDS = 1
 const MINI_DEBATE_MAX_ROUNDS = 10
@@ -164,7 +164,12 @@ function parseAutoDebateConfig(value: unknown, configPath: string): AutoDebateCo
   }
 
   const set = optionalNonEmptyString(value.set, configPath, "auto_debate.set")
-  return { enabled, maxRounds, persistTranscripts, ...(set === undefined ? {} : { set }) }
+  const prompt = optionalNonEmptyString(value.prompt, configPath, "auto_debate.prompt")
+  return {
+    enabled, maxRounds, persistTranscripts,
+    ...(set === undefined ? {} : { set }),
+    ...(prompt === undefined ? {} : { prompt }),
+  }
 }
 
 function parseMiniDebateConfig(value: unknown, configPath: string): MiniDebateConfig {

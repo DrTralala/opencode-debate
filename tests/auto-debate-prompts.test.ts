@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { buildParticipantPrompt, MAIN_AGENT_INSTRUCTIONS } from "../src/auto-debate/prompts.ts"
+import { buildParticipantPrompt, buildMainAgentInstructions } from "../src/auto-debate/prompts.ts"
 import { DEFAULT_AUTO_DEBATE_CONFIG } from "../src/auto-debate/state.ts"
 import type { Discussion, Owner, PanelMember } from "../src/auto-debate/types.ts"
 
@@ -142,5 +142,5 @@ test("main-agent instructions cover uncertainty, neutral framing, evaluation and
     "same, rephrased, or subdivided",
     "unrelated material decision",
     "evaluation checkpoint",
-  ]) assert.match(MAIN_AGENT_INSTRUCTIONS.toLowerCase(), new RegExp(phrase))
+  ]) assert.match(buildMainAgentInstructions().toLowerCase(), new RegExp(phrase))
 })
