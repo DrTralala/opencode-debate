@@ -15,11 +15,13 @@ test('installed plugin binds the command to the current main agent and preserves
   assert.ok(hooks.tool?.start_manual_debate);assert.ok(hooks['chat.message'])
   assert.equal(config.agent.build.permission.start_manual_debate[names[0]],'deny')
   assert.equal(config.agent.build.permission.start_manual_debate[names[1]],'ask')
-  const out:any={parts:[]}
+  const out:any={parts:[{id:'native-part',type:'text',text:'some topic'}]}
   await hooks['command.execute.before']!({sessionID:f.owner.sessionID,command:'debate',arguments:'some topic'},out)
-  out.message={sessionID:f.owner.sessionID,id:'command',role:'user'}
+  out.message={sessionID:f.owner.sessionID,id:'command',role:'user',system:'Existing message instruction'}
   await hooks['chat.message']!({sessionID:f.owner.sessionID},out)
-  assert.match(out.parts[0].text,/Call start_manual_debate/)
+  assert.deepEqual(out.parts.filter((p:any)=>!('synthetic' in p && p.synthetic)).map((p:any)=>p.text),['some topic'])
+  assert.equal(out.parts[0].id,'native-part');assert.equal(out.parts[0].synthetic,undefined)
+  assert.equal(out.message.system,'Existing message instruction\nCall start_manual_debate with no arguments for this explicit /debate command. Report the returned receipt and preview path, then finish this turn without waiting for participants.')
   await hooks.dispose?.()
 })
 

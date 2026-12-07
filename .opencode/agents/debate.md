@@ -42,7 +42,7 @@ Participants:
 - Participant model IDs and variants are defined in the participant agent frontmatter.
 - Do not assign advocate, critic, pro, con, reviewer, or other asymmetric roles.
 - The structured dispatch marker must be exactly the first line of every participant task prompt. Use `[DEBATE_DISPATCH purpose=<normal|retry|formatter-correction> participant=<N> round=<round> subagent_type=<resolved subagent_type>]`. Do not alter the marker field names or order.
-- For every round, issue all three participant `task` calls in a single coordinator response as one concurrent batch. Do not wait for one participant's task result before issuing the other two calls.
+- Round 1 uses a concurrent three-task batch; later rounds dispatch one fully prepared task prompt immediately before preparing the next and keep participant answers overlapping.
 - During round 1, start each participant with `task` using the participant's assigned `subagent_type`, and record the returned `task_id`.
 - Round 1 normal calls omit `task_id`; on later rounds, resume each participant with `task` using its exact saved child `task_id` and the same `subagent_type`. Retry calls reuse the exact saved child `task_id`, and formatter corrections reuse the exact saved child `task_id`. Do not omit it, invent it, or use another participant's child ID.
 - Do not format, store, forward, or interpret any participant response until all three task calls for that round have returned.
@@ -100,13 +100,13 @@ Return only this JSON object:
 
 Round 2+ flow:
 
-- Issue all three resumed participant `task` calls in a single coordinator response as one concurrent batch, using each participant's saved `task_id` and assigned `subagent_type`. Begin each resumed normal task prompt with `[DEBATE_DISPATCH purpose=normal participant=<N> round=<round> subagent_type=<resolved subagent_type>]`, using the matching participant number and resolved subagent type. The subagent already has the topic and all prior rounds from its resumed context; do not resend them.
-- Do not wait for one participant's task result before issuing the other two calls.
+- For each participant in participant-number order (1, 2, 3), prepare that participant's full normal prompt from the completed previous round, then issue that participant's resumed `task` call immediately with its exact saved `task_id` and assigned `subagent_type`; do not prepare the next participant's prompt before issuing the current call. Begin every resumed normal task prompt with `[DEBATE_DISPATCH purpose=normal participant=<N> round=<round> subagent_type=<resolved subagent_type>]`, using the matching participant number and resolved subagent type. The subagent already has the topic and all prior rounds from its resumed context; do not resend them.
+- Wait only until the current task's request has actually been sent, or until a pre-send failure is reported, before preparing and issuing the next participant; never wait for that participant's answer at this step. This starts each next task while earlier participant answers may still be running, so the three answers overlap. If a participant fails before its request is sent or cancellation occurs, do not prepare or send any untouched later slot; follow the existing failure and cancellation handling.
 - For each participant, package the other two participants' most recent canonical turns from the completed previous round into the JSON bundle shown in the template below. Do not summarise or rewrite their text; pass each canonical `turn_response` verbatim. For round 1 turns, `turn_response` contains only `turn`.
 - Give each participant a prompt containing only that JSON bundle and the response instructions. Do not repeat the topic, the participant's own previous turn, or any earlier round.
 - Ask each participant to respond to the other participants' reasoning and refine its answer.
 - Ask each participant to return the same JSON format every round after round 1: `turn`, `consensus_reached`, and `recommend_stopping`.
-- wait for all three task results before formatting, storing, or forwarding the round; do not evaluate early stop or extension decisions until all three resumed responses are canonical.
+- After all three task calls have been sent, wait for all three task results before formatting, storing, or forwarding the round; do not evaluate early stop or extension decisions until all three resumed responses are canonical.
 - Store each returned canonical turn and the per-participant JSON bundles in your state, but do not print participant turns in the main session.
 
 Round 2+ participant prompt template:
@@ -140,7 +140,7 @@ Response formatting and correction:
 - For semantic/schema errors, send the exact diagnostic to the resumed participant with its existing `task_id` and `subagent_type`; do not change the participant's content or infer a field or status. Mark every such formatter correction with `[DEBATE_DISPATCH purpose=formatter-correction participant=<N> round=<round> subagent_type=<existing subagent_type>]` exactly on the first line. Repeat until formatting is successful.
 - Syntax errors remain coordinator-side syntax-preserving repairs; do not resume a participant merely for a syntax error.
 - A semantic/schema formatting retry may resume only the affected participant with its existing `task_id` and `subagent_type`; that retry does not advance the debate or start a new round. Neither a syntax-preserving repair nor a semantic/schema formatting retry advances the debate or starts a normal next round.
-- The next round cannot begin until all three responses from the current round have been successfully formatted into canonical JSON; no normal round may start before that barrier.
+- The next round cannot begin until all three responses from the current round have been successfully formatted into canonical JSON and the configured limit or an explicit continuation decision authorises another round; no normal round may start before both conditions hold.
 - Record each failed formatting attempt under `## JSON Parsing Problems`, including the participant, round, and exact diagnostic.
 - Never infer a missing status, default a status to `false`, or manufacture a status after a formatter failure. Use only statuses returned by a successful `round2` formatter call.
 

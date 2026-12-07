@@ -4,6 +4,7 @@ import type { DebateRegistry } from '../participants.ts'
 import type { Owner } from '../auto-debate/types.ts'
 
 export const START_MANUAL = 'start_manual_debate'
+const START_MANUAL_GUIDANCE = 'Call start_manual_debate with no arguments for this explicit /debate command. Report the returned receipt and preview path, then finish this turn without waiting for participants.'
 
 export function createManualCommandHooks(input:PluginInput, registry:DebateRegistry, ports:{
   beforeCommand?(sessionID:string):void
@@ -20,8 +21,15 @@ export function createManualCommandHooks(input:PluginInput, registry:DebateRegis
     'chat.message':async({sessionID},output)=>{
       const msg=output.message
       if (msg.role!=='user' || msg.sessionID!==sessionID) return
-      const marker=output.parts.find(p=>p.type==='text' && admission.bind(sessionID,msg.id,p.text))
-      if(marker) replaceParts(output,'Call start_manual_debate with no arguments for this explicit /debate command. Report the returned receipt and preview path, then finish this turn without waiting for participants.')
+      for(const part of output.parts){
+        if(part.type!=='text')continue
+        const request=admission.bind(sessionID,msg.id,part.text)
+        if(!request)continue
+        part.text=request.topic
+        delete part.synthetic
+        msg.system=msg.system?`${msg.system}\n${START_MANUAL_GUIDANCE}`:START_MANUAL_GUIDANCE
+        break
+      }
     },
     tool:{[START_MANUAL]:tool({description:'Accept the current explicit /debate command only. Cannot start debates from ordinary prompts.',args:{},
       async execute(_args,context){

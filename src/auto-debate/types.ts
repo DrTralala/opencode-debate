@@ -76,6 +76,9 @@ export type PanelMember = Readonly<{
   runtimeAgent: string
 }>
 
+/** Manual scheduling observes only that a native request was invoked, never that it was received. */
+export type ManualPrompt = (member: PanelMember, text: string, onDispatched?: () => void) => Promise<string>
+
 export type Turn = Readonly<{
   participant: string
   cycle: number
@@ -220,3 +223,6 @@ export interface Runtime {
    */
   save(owner: Owner, state: ConversationState): Promise<void>
 }
+
+export type ManualPanel = Pick<Runtime, "assertOwner" | "restrictions" | "createParticipant" | "abort" | "parentIdle">
+  & { prompt: ManualPrompt }

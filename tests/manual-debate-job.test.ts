@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkpointClient } from './fixtures/checkpoint-client.ts'
@@ -31,6 +31,46 @@ test('a durable receipt precedes completion; the same command never dispatches o
   assert.deepEqual(await job.cancel('late parent teardown'),result)
   assert.equal(fixture.calls.filter(c=>c.method==='abort').length,0)
   assert.match(await readFile(job.receipt.previewPath.replace(/preview\.html$/,'000000000000.json'),'utf8'),/accepted/)
+})
+
+test('later-round send notification follows its durable dispatch intent and precedes the answer', async t => {
+  const root = await mkdtemp(join(tmpdir(),'debate-job-dispatch-')); t.after(()=>rm(root,{recursive:true,force:true}))
+  const fixture = checkpointClient(), native = createManualPanel(fixture.input)
+  const entered = [1,2,3].map(()=>Promise.withResolvers<void>())
+  const answers = [1,2,3].map(()=>Promise.withResolvers<string>())
+  const observations = new Map<number,{notified:boolean;intentBeforeSend:boolean}>()
+  let job!:Awaited<ReturnType<typeof jobs.startManualJob>>
+  const panel = {...native,prompt:async(member:Parameters<typeof native.prompt>[0],text:string,onDispatched?:()=>void)=>{
+    const slot=req.participants.findIndex(p=>p.agent===member.participant.agent)+1
+    const round=Number(/Round (\d+) of/.exec(text)?.[1])
+    if(round===1)return JSON.stringify({turn:`prior-${slot}`})
+    const directory=dirname(job.receipt.previewPath)
+    const records=await Promise.all((await readdir(directory)).filter(name=>name.endsWith('.json')).map(async name=>
+      JSON.parse(await readFile(join(directory,name),'utf8'))))
+    const intentBeforeSend=records.some(entry=>entry.kind==='dispatch-intent'&&entry.slot===slot&&entry.round===2)
+    const notified=typeof onDispatched==='function'
+    if(onDispatched)onDispatched()
+    observations.set(slot,{notified,intentBeforeSend})
+    entered[slot-1]!.resolve()
+    return answers[slot-1]!.promise
+  }}
+  job=await jobs.startManualJob({root,project:'test-project',owner:fixture.owner,messageID:'dispatch',request:req,panel,
+    coordinate:async checkpoint=>{assert.equal(checkpoint.kind,'synthesise');return 'Agreed.'},
+    publish:()=>({markdownPath:'dispatch.md',htmlPath:'dispatch.html'})})
+  assert.ok(job.created)
+  let result:Awaited<typeof job.done>|undefined
+  try {
+    for(const slot of [1,2,3]){
+      await entered[slot-1]!.promise
+      assert.deepEqual(observations.get(slot),{notified:true,intentBeforeSend:true})
+    }
+    for(const slot of [1,2,3])answers[slot-1]!.resolve(JSON.stringify({turn:`answer-${slot}`,consensus_reached:true,recommend_stopping:true}))
+    result=await job.done
+  } finally {
+    for(const slot of [1,2,3])answers[slot-1]!.resolve(JSON.stringify({turn:`answer-${slot}`,consensus_reached:true,recommend_stopping:true}))
+    await job.done.catch(()=>{})
+  }
+  assert.equal(result?.status,'published')
 })
 
 test('unverifiable owners cannot create even an acceptance record', async t=>{

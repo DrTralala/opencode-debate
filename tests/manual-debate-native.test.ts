@@ -7,11 +7,135 @@ import { dirname, join } from 'node:path'
 import { createServer } from 'node:http'
 import {once} from 'node:events'
 import { createOpencodeClient } from '@opencode-ai/sdk'
+import { createManualPanel } from '../src/auto-debate/opencode.ts'
+import { checkpointClient } from './fixtures/checkpoint-client.ts'
 import { freePort, startServer, stopServer, writeCompletion, readBody } from './fixtures/auto-debate-full-plugin.ts'
 import { isReviewedNativeVersion, isolatedEnvironment } from './fixtures/auto-debate-runtime.ts'
 
 // Native contract: a slash command's opaque ticket survives to chat.message;
 // the short receipt tool is bound to that user message, not to later prompts.
+test('manual panel reports dispatch at the native SDK call before its promise resolves', async () => {
+  const fixture = checkpointClient(), panel = createManualPanel(fixture.input)
+  const restrictions = await panel.restrictions(fixture.owner)
+  const member = await panel.createParticipant(fixture.owner,
+    {agent:'one',model:'fake/fake-model',description:'Test participant'},restrictions)
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const nativePrompt = fixture.session.prompt
+  fixture.session.prompt = async request => {
+    entered.resolve()
+    await release.promise
+    return nativePrompt(request)
+  }
+  let dispatched = false
+  const answer = panel.prompt(member,'return a final answer',()=>{dispatched=true})
+  try {
+    await entered.promise
+    assert.equal(dispatched,true)
+  } finally {
+    release.resolve()
+    await answer
+  }
+})
+
+test('native v1.19.6 titles a default manual root from its topic and preserves an existing title', {
+  skip:process.env.OPENCODE_MANUAL_TITLE_NATIVE_TEST !== '1', timeout:120_000,
+},async t=>{
+  const workspace=await mkdtemp('/tmp/opencode/manual-title-native-');t.after(()=>rm(workspace,{recursive:true,force:true}))
+  const project=join(workspace,'project'),plugins=join(project,'.opencode/plugins'),events=join(workspace,'events')
+  const paths={home:join(workspace,'home'),temporary:join(workspace,'tmp'),xdgConfig:join(workspace,'config'),xdgCache:join(workspace,'cache'),xdgData:join(workspace,'data'),xdgState:join(workspace,'state')}
+  await Promise.all([...Object.values(paths),plugins,join(workspace,'managed-config')].map(p=>mkdir(p,{recursive:true})))
+  const env=isolatedEnvironment({...paths,events}),bin=env.OPENCODE_BIN??'opencode'
+  env.npm_config_offline='true'
+  const version=execFileSync(bin,['--version'],{env,encoding:'utf8'}).trim()
+  // This focused manual probe is deliberately pinned locally; do not broaden
+  // the shared reviewed-version guard used by the automatic-debate probes.
+  assert.equal(version,'1.19.6')
+  execFileSync('git',['init','--quiet'],{cwd:project,env})
+
+  const topic='Should teams establish a migration checklist before adopting the Mercury workflow?'
+  const derivedTitle='Mercury workflow migration checklist'
+  const trace:string[]=[]
+  const titleRequests:{topicInUserContent:boolean;guidanceInUserContent:boolean;guidanceRoles:string[]}[]=[]
+  let manualCallIssued=false
+  const provider=createServer(async(req,res)=>{
+    trace.push(`provider:${req.method}:${req.url}`)
+    const body=await readBody(req) as Record<string,unknown>
+    const messages=body.messages as {role:string;content:unknown}[]
+    const serialized=JSON.stringify(messages)
+    if(serialized.includes('Generate a title for this conversation:')){
+      const userContent=JSON.stringify(messages.filter(message=>message.role==='user'))
+      const guidance='Call start_manual_debate with no arguments'
+      const topicInUserContent=userContent.includes(topic),guidanceInUserContent=userContent.includes(guidance)
+      const guidanceRoles=messages.filter(message=>JSON.stringify(message.content).includes(guidance)).map(message=>message.role)
+      titleRequests.push({topicInUserContent,guidanceInUserContent,guidanceRoles})
+      trace.push(`title-request:topic=${topicInUserContent}:guidance-in-user=${guidanceInUserContent}:guidance-roles=${guidanceRoles.join(',')}`)
+      writeCompletion(res,body,topicInUserContent?derivedTitle:'Generic conversation');return
+    }
+    const participant=/You are Participant (\d) in a neutral debate\. Round (\d)/.exec(serialized)
+    if(participant){writeCompletion(res,body,JSON.stringify({turn:`participant-${participant[1]}-round-${participant[2]}`}));return}
+    if(serialized.includes('Write the final debate synthesis')){writeCompletion(res,body,'The participants produced a usable first-round synthesis.');return}
+    if(!manualCallIssued&&serialized.includes(topic)){
+      manualCallIssued=true
+      writeCompletion(res,body,'Receipt finished',[{id:'call_title_probe',type:'function',function:{name:'start_manual_debate',arguments:'{}'}}]);return
+    }
+    writeCompletion(res,body,'Fixture response.')
+  })
+  const providerPort=await freePort();await new Promise<void>(resolve=>provider.listen(providerPort,'127.0.0.1',resolve))
+  t.after(()=>new Promise<void>(resolve=>{provider.closeAllConnections();provider.close(()=>resolve())}))
+  const config={model:'probe/fake-model',small_model:'probe/fake-model',enabled_providers:['probe'],
+    provider:{probe:{npm:'@ai-sdk/openai-compatible',options:{baseURL:`http://127.0.0.1:${providerPort}/v1`,apiKey:'local-test'},models:{'fake-model':{name:'test'}}}},
+    agent:Object.fromEntries(['a','b','c'].map(name=>[name,{mode:'subagent',model:'probe/fake-model',description:'fixture participant',permission:'deny'}])),
+    command:{debate:{template:'$ARGUMENTS'}},permission:{start_manual_debate:'allow'}}
+  await writeFile(join(project,'opencode.json'),JSON.stringify(config))
+  await writeFile(join(plugins,'manual.ts'),`import { createServer } from ${JSON.stringify(new URL('../index.ts',import.meta.url).href)};
+export default input=>createServer(()=>({participants:['a','b','c'].map(agent=>({agent,model:'probe/fake-model',description:'fixture'})),sets:{main:['a','b','c']},defaultSet:'main'}))(input);`)
+
+  const port=await freePort(),diagnostics:string[]=[],host=await startServer(bin,project,port,env,diagnostics,true),hostLogs:string[]=[]
+  host.stdout?.on('data',(chunk:Buffer)=>hostLogs.push(...chunk.toString().split('\n').filter(Boolean)))
+  host.stderr?.on('data',(chunk:Buffer)=>hostLogs.push(...chunk.toString().split('\n').filter(Boolean)))
+  t.after(()=>stopServer(host))
+  const client=createOpencodeClient({baseUrl:`http://127.0.0.1:${port}`,fetch:async request=>{
+    trace.push(`host:${request.method}:${new URL(request.url).pathname}`)
+    try{const response=await fetch(request,{signal:AbortSignal.timeout(20_000)});trace.push(`status:${response.status}`);return response}
+    catch(error){throw new Error(JSON.stringify({trace,diagnostics,hostLogs}),{cause:error})}
+  }}),query={directory:project}
+  let ready=false,lastRead:unknown
+  for(let attempt=0;attempt<3&&!ready;attempt++)try{ready=(await client.project.current({query})).data?.worktree===project}catch(error){lastRead=error}
+  if(!ready)throw lastRead??new Error('Project lookup did not identify the isolated title fixture')
+
+  const root=await client.session.create({query,body:{agent:'build',model:{providerID:'probe',id:'fake-model'}} as never})
+  assert.ok(root.data?.id,JSON.stringify(root.error));const rootID=root.data.id
+  assert.equal(root.data.parentID,undefined)
+  async function waitFor(label:string,read:()=>Promise<boolean>){for(let i=0;i<200;i++){if(await read())return;await delay(50)}throw new Error(`Timed out: ${label}; titles=${JSON.stringify(titleRequests)}; trace=${JSON.stringify(trace)}; diagnostics=${JSON.stringify(diagnostics)}; logs=${JSON.stringify(hostLogs)}`)}
+  const command=await client.session.command({path:{id:rootID},query,body:{command:'debate',arguments:`--rounds 1 ${topic}`}})
+  assert.ok(!command.error,JSON.stringify({error:command.error,diagnostics}))
+  const history=(await client.session.messages({path:{id:rootID},query})).data??[]
+  const receipt=history.flatMap(message=>message.parts).find(part=>part.type==='tool'&&part.tool==='start_manual_debate')
+  assert.ok(receipt?.type==='tool'&&receipt.state.status==='completed',JSON.stringify({receipt,manualCallIssued,diagnostics,logs:hostLogs}))
+  const accepted=JSON.parse(receipt.state.output),directory=dirname(accepted.previewPath)
+  const user=history.find(m=>m.info.role==='user')
+  assert.ok(user?.info.role==='user')
+  assert.deepEqual(user.parts.filter(p=>p.type==='text'&&!p.synthetic).map(p=>p.type==='text'?p.text:''),[topic])
+  assert.match(user.info.system??'',/Call start_manual_debate with no arguments/)
+
+  await waitFor('topic-derived native title',async()=>(await client.session.get({path:{id:rootID},query})).data?.title===derivedTitle)
+  assert.equal(titleRequests.length,1)
+  assert.deepEqual(titleRequests[0],{topicInUserContent:true,guidanceInUserContent:false,guidanceRoles:['system']})
+  assert.equal((await client.session.get({path:{id:rootID},query})).data?.title,derivedTitle)
+
+  const existingTitle='Keep this existing native title'
+  const existing=await client.session.create({query,body:{agent:'build',model:{providerID:'probe',id:'fake-model'},title:existingTitle} as never})
+  assert.ok(existing.data?.id,JSON.stringify(existing.error))
+  const ordinary=await client.session.prompt({path:{id:existing.data.id},query,body:{agent:'build',parts:[{type:'text',text:'Preserve the title on this existing session.'}]}})
+  assert.ok(!ordinary.error,JSON.stringify(ordinary.error))
+  assert.equal((await client.session.get({path:{id:existing.data.id},query})).data?.title,existingTitle)
+  assert.equal(titleRequests.length,1,'an explicitly titled root must not invoke title generation')
+  await waitFor('fake-provider manual job delivery',async()=>{
+    const records=await Promise.all((await readdir(directory)).filter(name=>name.endsWith('.json')).map(async name=>JSON.parse(await readFile(join(directory,name),'utf8'))))
+    return records.some(record=>record.kind==='delivered')
+  })
+})
+
 test('native manual job releases the same parent, previews a sealed round and uses its main agent for synthesis', {
   skip:process.env.OPENCODE_MANUAL_NATIVE_TEST !== '1', timeout:180_000,
 },async t=>{

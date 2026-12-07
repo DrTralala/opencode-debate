@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { ManualCommandRequest } from '../debate.ts'
-import type { Owner, PanelMember, Runtime } from '../auto-debate/types.ts'
+import type { ManualPanel, Owner, PanelMember } from '../auto-debate/types.ts'
 import { persistDebateTranscript, type TranscriptPersistenceResult } from '../transcript-persistence.ts'
 import { runManualRounds } from './manager.ts'
 import { createPreview } from './preview.ts'
@@ -17,7 +17,7 @@ type CompletedTurn = {round:number;slot:number;turn:string}
 type Outcome = {status:'published'; synthesis:string} & TranscriptPersistenceResult | {status:'interrupted'; reason:string; pendingStops:string[];completedTurns:CompletedTurn[]}
 
 export type JobOptions = {root:string; project:string; owner:Owner; messageID:string; request:ManualCommandRequest;
-  panel:Pick<Runtime,'createParticipant'|'restrictions'|'prompt'|'abort'>;
+  panel:Pick<ManualPanel,'createParticipant'|'restrictions'|'prompt'|'abort'>;
   /** The adapter must correlate each reply to the exact request and owner,
    * and honour the signal while waiting for an idle owner or user decision. */
   coordinate(checkpoint:Checkpoint, signal:AbortSignal):Promise<string>;
@@ -69,9 +69,9 @@ export async function startManualJob(options:JobOptions) {
       catch (e) { previewProblem=String(e) }
       for (;;) {
         const boundary = await runManualRounds({...request,limit},rounds,{
-          prompt:async (slot,round,text)=>{
+          prompt:async (slot,round,text,onDispatched)=>{
             await journal.append({kind:'dispatch-intent',slot,round}); signal.throwIfAborted()
-            return panel.prompt(members[slot-1],text)
+            return panel.prompt(members[slot-1],text,onDispatched)
           },
            persistTurn:async(round,turn)=>{signal.throwIfAborted(); await journal.append({kind:'turn',round,turn});completedTurns.push({round,slot:turn.slot,turn:turn.response.turn})},
           persistRound:async round=>{signal.throwIfAborted(); await journal.append({kind:'sealed',round}); rounds.push(round)},

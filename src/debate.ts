@@ -164,7 +164,7 @@ export function createManualAdmission(registry: DebateRegistry) {
       const req = remove(pending, session, marker)
       if (!req) return false
       put(bound, session, userMessage, req)
-      return true
+      return req
     },
     take(session: string, userMessage: string) {
       const req = remove(bound, session, userMessage)

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { resolve } from "node:path"
 import type { PluginInput, ToolContext } from "@opencode-ai/plugin"
 import type { DebateParticipant } from "../participants.ts"
-import type { CheckpointSnapshot, ConversationState, DeliveryIntent, DeliveryReconciliation, Owner, OwnerPermissionSnapshot, PanelMember, ParticipantReconciliation, Rule, Runtime, RuntimeReceipt } from "./types.ts"
+import type { CheckpointSnapshot, ConversationState, DeliveryIntent, DeliveryReconciliation, ManualPanel, ManualPrompt, Owner, OwnerPermissionSnapshot, PanelMember, ParticipantReconciliation, Rule, Runtime, RuntimeReceipt } from "./types.ts"
 import { AUTOMATIC_PARTICIPANT_KEY, assertAutomaticParticipantMarker, automaticParticipantMarker, type CurrentInvocation, type RefusedInvocation } from "./checkpoint.ts"
 import {
   createManagedStore,
@@ -244,12 +244,12 @@ export function createRuntime(input: PluginInput, options?: { storage?: RuntimeS
 
 /** Manual jobs retain only live child capabilities. They cannot write or
  * recover automatic discussions or borrow their delivery authorisations. */
-export function createManualPanel(input: PluginInput) {
+export function createManualPanel(input: PluginInput): ManualPanel {
   const {assertOwner, restrictions, createParticipant, prompt, abort, parentIdle} = createAdapter(input, undefined, true)
   return {assertOwner, restrictions, createParticipant, prompt, abort, parentIdle}
 }
 
-function createAdapter(input: PluginInput, options: { storage?: RuntimeStorageMode } | undefined, manual: boolean): NativeRuntime {
+function createAdapter(input: PluginInput, options: { storage?: RuntimeStorageMode } | undefined, manual: boolean): NativeRuntime & {prompt:ManualPrompt} {
   const markerKey = manual ? 'opencode-debate-manual-participant' : AUTOMATIC_PARTICIPANT_KEY
   const manualRestrictions = new Map<string, readonly Rule[]>()
   const saveLocks = new Map<string, Promise<void>>()
@@ -611,7 +611,7 @@ function createAdapter(input: PluginInput, options: { storage?: RuntimeStorageMo
     return { session, info, part, invocation }
   }
 
-  const runtime: NativeRuntime = {
+  const runtime: NativeRuntime & {prompt:ManualPrompt} = {
     maintenance: {} as StoreMaintenance,
     noteOwnerDeleted: (sessionID) => {
       if (typeof sessionID === "string" && sessionID.trim().length > 0) deletedOwners.add(sessionID)
@@ -716,7 +716,7 @@ function createAdapter(input: PluginInput, options: { storage?: RuntimeStorageMo
       return member
     },
 
-    prompt: async (member, text) => {
+    prompt: async (member, text, onDispatched?: () => void) => {
       if (typeof text !== "string" || text.length === 0) fail("Automatic-debate participant prompt is empty")
       const state = participantState(member)
       member = state.member
@@ -776,7 +776,9 @@ function createAdapter(input: PluginInput, options: { storage?: RuntimeStorageMo
         assertOpen(state)
         dispatch.dispatched = true
         try {
-          const envelope = await input.client.session.prompt(request)
+          const pending = input.client.session.prompt(request)
+          onDispatched?.()
+          const envelope = await pending
           // A definite synchronous endpoint error response has also passed startup;
           // a rejected/lost transport has no such proof and remains quarantined.
           if (isRecord(envelope) && envelope.response instanceof Response && envelope.request instanceof Request

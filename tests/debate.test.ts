@@ -481,24 +481,10 @@ test("static and project-local coordinator prompts are identical", () => {
   assert.equal(COORDINATOR_PROMPT, markdownBody(source))
 })
 
-test("coordinator launches each round as a three-task batch", () => {
-  assert.match(
-    COORDINATOR_PROMPT,
-    /all three participant `task` calls in a single coordinator response/,
-  )
-  assert.match(
-    COORDINATOR_PROMPT,
-    /Do not wait for one participant's task result before issuing the other two calls/,
-  )
-  assert.match(
-    COORDINATOR_PROMPT,
-    /wait for all three task results before formatting, storing, or forwarding the round/,
-  )
-  assert.match(
-    COORDINATOR_PROMPT,
-    /all three resumed participant `task` calls.*single coordinator response/s,
-  )
-
+test("coordinator batches round one and staggers later-round sends while answers overlap", () => {
+  assert.match(COORDINATOR_PROMPT, /Round 1 uses a concurrent three-task batch/)
+  assert.match(COORDINATOR_PROMPT, /later rounds dispatch one fully prepared task prompt immediately before preparing the next/)
+  assert.match(COORDINATOR_PROMPT, /keep participant answers overlapping/)
   const round1Section = /^Round 1 flow:\n([\s\S]*?)^Round 1 participant prompt template:/m.exec(COORDINATOR_PROMPT)?.[1]
   assert.ok(round1Section)
   assert.match(
@@ -508,10 +494,10 @@ test("coordinator launches each round as a three-task batch", () => {
 
   const round2Section = /^Round 2\+ flow:\n([\s\S]*?)^Round 2\+ participant prompt template:/m.exec(COORDINATOR_PROMPT)?.[1]
   assert.ok(round2Section)
-  assert.match(
-    round2Section,
-    /all three resumed participant `task` calls.*single coordinator response[\s\S]*Do not wait for one participant's task result before issuing the other two calls[\s\S]*wait for all three task results before formatting, storing, or forwarding the round/s,
-  )
+  assert.match(round2Section, /participant-number order[\s\S]*prepare that participant's full normal prompt[\s\S]*issue that participant's resumed `task` call immediately/)
+  assert.match(round2Section, /Wait only until the current task's request has actually been sent, or until a pre-send failure is reported/)
+  assert.match(round2Section, /After all three task calls have been sent, wait for all three task results before formatting, storing, or forwarding the round/)
+  assert.doesNotMatch(round2Section, /single coordinator response as one concurrent batch/)
 })
 
 test("coordinator canonicalises the complete round before advancing", () => {
@@ -519,6 +505,7 @@ test("coordinator canonicalises the complete round before advancing", () => {
     COORDINATOR_PROMPT,
     /next round cannot begin until all three responses.*successfully formatted/s,
   )
+  assert.match(COORDINATOR_PROMPT, /configured limit or an explicit continuation decision authorises another round/)
   assert.match(COORDINATOR_PROMPT, /Use only the canonical JSON returned by the formatter/)
   assert.match(COORDINATOR_PROMPT, /semantic\/schema errors.*resumed participant.*existing `task_id`/s)
 })
