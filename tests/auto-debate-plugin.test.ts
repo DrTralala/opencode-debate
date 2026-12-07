@@ -47,7 +47,7 @@ after(() => {
   for (const root of temporaryStateRoots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-function fakeInput(directory = ownerA.directory, voteToStop = true) {
+function fakeInput(directory = ownerA.directory, voteToStop = true, replies?: Promise<void>) {
   const projectID = "automatic-debate-project"
   const stateRoot = mkdtempSync(join(tmpdir(), "opencode-debate-plugin-"))
   temporaryStateRoots.push(stateRoot)
@@ -124,6 +124,7 @@ function fakeInput(directory = ownerA.directory, voteToStop = true) {
       if (body.noReply === true) return response(clone(user))
 
       participantCalls++
+      if (replies) await replies
       const text = String(parts[0]?.text ?? "")
       const roundOne = text.includes("Response schema: round1")
       const answer = roundOne
@@ -215,8 +216,8 @@ function configFixture() {
   }
 }
 
-async function makePlugin(value: DebateRegistry = registry, directory = ownerA.directory, voteToStop = true) {
-  const fake = fakeInput(directory, voteToStop)
+async function makePlugin(value: DebateRegistry = registry, directory = ownerA.directory, voteToStop = true, replies?: Promise<void>) {
+  const fake = fakeInput(directory, voteToStop, replies)
   const hooks = await createAutomaticDebatePlugin(value)(fake.input)
   const config = configFixture()
   await hooks.config?.(config as never)
@@ -519,6 +520,54 @@ test("direct tool calls reject a native child session and a hidden root agent", 
   assert.equal(calls.some((call) => call.method === "session.create"), false)
 })
 
+const coordinator = "waiting for debate findings"
+
+test("pending yields without releasing participants or changing budget and reports ready findings without disclosing them", { timeout: 15000 }, async () => {
+  const gate = Promise.withResolvers<void>()
+  const { hooks, participantCalls, calls } = await makePlugin(enabledRegistry(), ownerA.directory, true, gate.promise)
+  try {
+    const start = JSON.parse(outputText(await execute(hooks, { action: "start", brief })))
+    assert.match(start.guidance, /pending/)
+    assert.match(hooks.tool!.auto_debate.description, /waiting for debate findings/)
+    const compacted = { context: [] as string[] }
+    await hooks["experimental.session.compacting"]!({ sessionID: ownerA.sessionID }, compacted)
+    assert.match(compacted.context.join("\n"), /do not sleep or poll/i)
+    const id = start.discussion.id
+    const pending = { action: "pending", coordinator, discussion_id: id }
+    const status = async () => JSON.parse(outputText(await execute(hooks, { action: "status", discussion_id: id }))).discussion
+    await waitFor(async () => participantCalls(), n => n === 6)
+    await hooks["command.execute.before"]!({ command: "debate-auto", sessionID: ownerA.sessionID, arguments: "off" }, { parts: [] } as never)
+    const budget = (await status()).roundBudget
+    for (let i = 0; i < 2; i++) assert.deepEqual(JSON.parse(outputText(await execute(hooks, pending))), {
+      action: "pending", discussion_id: id, cycle: 1, status: "running", disposition: "yield",
+    })
+    assert.deepEqual((await status()).roundBudget, budget)
+    assert.equal(participantCalls(), 6)
+    assert.equal(calls.some(c => c.method === "session.promptAsync"), false)
+    await assert.rejects(execute(hooks, pending, ownerB), /unknown|owner/i)
+    gate.resolve()
+    await waitFor(status, d => d.status === "awaiting-evaluation")
+    assert.deepEqual(JSON.parse(outputText(await execute(hooks, pending))), {
+      action: "pending", discussion_id: id, cycle: 1, status: "awaiting-evaluation", disposition: "inspect",
+    })
+    await execute(hooks, { action: "cancel", discussion_id: id, reason: "explicit-stop" })
+    assert.equal(JSON.parse(outputText(await execute(hooks, pending))).disposition, "not-waiting")
+  } finally { gate.resolve(); await hooks.dispose?.() }
+})
+
+test("pending requires one discussion and a fixed reason; other actions reject the marker field", async () => {
+  const { hooks, sessions } = await makePlugin()
+  const valid = { action: "pending", discussion_id: "existing", coordinator }
+  try {
+    for (const args of [{ action: "pending", coordinator }, { ...valid, discussion_id: " " }, { ...valid, discussion_id: "all" },
+      { action: "pending", discussion_id: "existing" }, { ...valid, coordinator: "custom" }, { ...valid, brief }, { action: "status", coordinator }]) {
+      await assert.rejects(execute(hooks, args), /discussion_id|coordinator|unexpected field/)
+    }
+    sessions.get(ownerA.sessionID)!.permission = [{ permission: "auto_debate", pattern: "pending", action: "deny" }]
+    await assert.rejects(execute(hooks, valid), /denied/i)
+  } finally { await hooks.dispose?.() }
+})
+
 test("manager-backed start, findings, evaluated resume after off, and owned cancellation work through the tool", async () => {
   const { hooks, participantCalls, sessions } = await makePlugin(enabledRegistry())
   const start = JSON.parse(outputText(await execute(hooks, { action: "start", brief }))) as RecordValue
@@ -569,6 +618,7 @@ test("manager-backed start, findings, evaluated resume after off, and owned canc
     action: "resume", discussion_id: started.id, feedback: "Check the changed assumption.",
   }))) as RecordValue
   assert.equal((resumed.discussion as RecordValue).cycle, 2)
+  assert.match(String(resumed.guidance), /pending/)
 
   const secondCycle = await waitFor(async () => JSON.parse(outputText(await execute(hooks, { action: "status", discussion_id: started.id }))) as RecordValue,
     (value) => (value.discussion as RecordValue | undefined)?.status === "awaiting-evaluation")
@@ -952,6 +1002,7 @@ test("native approval rejection precedes every automatic tool action and creates
   } }
   const actions = [
     { action: "start", brief }, { action: "status" },
+    { action: "pending", discussion_id: "existing", coordinator },
     { action: "evaluate", discussion_id: "existing", evaluation: {
       cycle: 1, conclusion: "Continue", caveats: [], rationale: "More evidence", next: "continue",
     } },
@@ -963,7 +1014,7 @@ test("native approval rejection precedes every automatic tool action and creates
       await assert.rejects(hooks.tool!.auto_debate.execute(args, context), /Native approval rejected/)
     }
     assert.deepEqual(requested.map(({ permission, patterns, always }) => ({ permission, patterns, always })),
-      ["start", "status", "evaluate", "resume", "cancel"].map((action) => ({
+      ["start", "status", "pending", "evaluate", "resume", "cancel"].map((action) => ({
         permission: "auto_debate", patterns: [action], always: [action],
       })))
     assert.equal(fake.calls.some((call) => call.method === "session.create"), false)

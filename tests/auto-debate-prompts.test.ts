@@ -5,6 +5,12 @@ import { DEFAULT_AUTO_DEBATE_CONFIG } from "../src/auto-debate/state.ts"
 import type { Discussion, Owner, PanelMember } from "../src/auto-debate/types.ts"
 
 const owner: Owner = { sessionID: "owner-1", agent: "main", directory: "/workspace" }
+test("the coordinator ends its turn instead of sleeping or polling after a yield receipt", () => {
+  const prompt = buildMainAgentInstructions()
+  assert.match(prompt, /waiting for debate findings/)
+  assert.match(prompt, /yield.{0,20}end your turn/i)
+  assert.match(prompt, /do not sleep or poll/i)
+})
 const panel: PanelMember[] = ["one", "two", "three"].map((agent) => ({
   participant: { agent, description: `${agent} specialist`, model: `provider/${agent}` },
   runtimeAgent: agent,

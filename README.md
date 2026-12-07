@@ -119,9 +119,18 @@ This behaviour can be overridden on a per-session basis:
 
 `/debate-auto reset` -- Return to the configured default.
 
-Participants cannot edit files or launch nested debates. Normal OpenCode permissions still apply. By default, participants have access to the following tools:
+When the coordinator has no more independent work, it can leave a waiting marker and end its turn. In the session transcript, the tool call looks like this:
+
+```text
+auto_debate [action=pending, coordinator=waiting for debate findings, discussion_id=…]
+```
+
+The row records why the coordinator stopped; it is not a live indicator. Typing a draft does not wake the coordinator. Sending a message starts a normal turn while the debate continues. If you send nothing, the plugin prompts the coordinator in the same session when findings are ready for evaluation. Delivery waits for an idle session and happens at an evaluation checkpoint, not after every round.
+
+Participants cannot edit files or launch nested debates. Normal OpenCode permissions still apply. The coordinator’s `auto_debate` actions are:
 - `start`
 - `status`
+- `pending`
 - `evaluate`
 - `resume`
 - `cancel`
